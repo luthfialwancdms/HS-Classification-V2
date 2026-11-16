@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, BookOpen, Bot, Check, ChevronDown, Download, FileCheck2, FileText, UploadCloud } from 'lucide-react'
+import { AlertTriangle, BookOpen, Bot, Check, ChevronDown, Download, FileCheck2, FileText, Plus, UploadCloud } from 'lucide-react'
 import { apiFetch } from '../services/apiClient'
 import AiStatusPanel from './AiStatusPanel'
+import Collapsible from './Collapsible'
 
 // Admin Data Center (Task 18.2) — thin UI over the existing /api/admin endpoints.
 
@@ -375,8 +376,8 @@ function NewVersionForm({ reload }) {
   )
 
   return (
-    <form onSubmit={submit} className="result-section">
-      <div className="subheading"><div>Tambah Versi</div></div>
+    <Collapsible title={<><Plus size={16} aria-hidden="true" /> Tambah Versi</>}>
+      <form onSubmit={submit} className="result-section no-rule">
       <div className="form-grid">
         {field('name', 'Nama', 'text', true)}
         {field('btkiEdition', 'Edisi')}
@@ -384,9 +385,10 @@ function NewVersionForm({ reload }) {
         {field('effectiveFrom', 'Berlaku mulai', 'date', true)}
         {field('effectiveTo', 'Berlaku sampai', 'date')}
       </div>
-      <button type="submit" className="primary-button" disabled={busy}>Tambah Versi</button>
+      <button type="submit" className="primary-button" disabled={busy}>Simpan Versi</button>
       <Feedback error={error} notice={notice} />
-    </form>
+      </form>
+    </Collapsible>
   )
 }
 

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { AlertTriangle, BarChart3, Check, ChevronDown, ChevronRight, ChevronUp, Download, Scale, Search, ShieldCheck, Wallet, X } from 'lucide-react'
+import Collapsible, { Collapse } from './Collapsible'
 import { exportCase, getRole, requestReview } from '../services/apiClient'
 
 const CONFIDENCE_CLASS = {
@@ -195,13 +196,35 @@ function CompactSummary({ result }) {
   return (
     <div className="result-compact">
       <span className="compact-code">{result.hs_code || (STATUS_LABEL[result.status] || result.status)}</span>
-      {result.hs_code && <Badge tone={tone}>Confidence: {result.confidence}</Badge>}
+      {result.hs_code && result.confidence && <Badge tone={tone}>Confidence: {result.confidence}</Badge>}
       {desc && <span className="compact-desc">{desc}</span>}
     </div>
   )
 }
 
+// Hasil untuk tamu: hanya heading 4 digit. Detail lain sengaja tidak dikirim server.
+function GuestBody({ result }) {
+  return (
+    <div className="result-content">
+      <div className="result-hero">
+        <div>
+          <div className="result-label">HEADING HS (4 DIGIT)</div>
+          {result.hs_code
+            ? <div className="hs-code">{result.hs_code}</div>
+            : <div className="result-unresolved">Belum dapat ditentukan otomatis</div>}
+          {!result.hs_code && result.alasan_expert_review && <p>{result.alasan_expert_review}</p>}
+        </div>
+      </div>
+      <p className="notice">
+        <ShieldCheck size={16} aria-hidden="true" />
+        <span>Mode tamu hanya menampilkan 4 digit pertama. Login untuk kode lengkap, tarif, confidence, dan reasoning KUM HS.</span>
+      </p>
+    </div>
+  )
+}
+
 function ResultBody({ result, onChanged }) {
+  if (result.guest) return <GuestBody result={result} />
   const tone = CONFIDENCE_CLASS[result.confidence] || 'warning'
   const statusTone = result.status === 'REJECTED' ? 'neutral'
     : result.status === 'NEED_EXPERT_REVIEW' ? 'danger'
@@ -266,37 +289,11 @@ function ResultBody({ result, onChanged }) {
 
       {/* Reasoning chain viewer (Req 17.3 traceability) */}
       {result.reasoningChain?.length > 0 && (
-        <div className="reasoning">
-          <div className="subheading">
-            <div><Scale size={16} aria-hidden="true" /> Reasoning KUM HS <span className="ai-pill">AI SUGGESTION</span></div>
-          </div>
+        <Collapsible title={<><Scale size={16} aria-hidden="true" /> Reasoning KUM HS <span className="ai-pill">AI SUGGESTION</span></>}>
           <ol className="reason-list">
-            {result.reasoningChain.map(step => (
-              <li key={step.eventOrder}>
-                <details className="reason-details">
-                  <summary className="reason-step">
-                    <span className="step-number">{step.eventOrder}</span>
-                    <div>
-                      <span className="rule-chip">{step.ruleApplied}</span>{' '}
-                      <Badge tone={DECISION_CLASS[step.decision?.toUpperCase()] || 'neutral'}>{step.decision}</Badge>
-                    </div>
-                    <ChevronDown size={15} className="muted" aria-hidden="true" />
-                  </summary>
-                  <div className="reason-body">
-                    <p>{step.reasoning}</p>
-                    {step.sourceIds?.length > 0 && (
-                      <ul className="chips" aria-label="Sumber hukum">
-                        {step.sourceIds.map(s => (
-                          <li key={s} className="chip">{s}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </details>
-              </li>
-            ))}
+            {result.reasoningChain.map(step => <ReasonStep key={step.eventOrder} step={step} />)}
           </ol>
-        </div>
+        </Collapsible>
       )}
 
       {result.caseId && <ExportBox key={`export-${result.caseId}`} caseId={result.caseId} />}
@@ -320,16 +317,40 @@ const FLAG_LABEL = {
   EXPERT_OVERRIDE:                'Kode dikoreksi ahli',
 }
 
+function ReasonStep({ step }) {
+  const [open, setOpen] = useState(false)
+  const uid = useId()
+  return (
+    <li className="reason-details">
+      <button type="button" id={`${uid}-h`} className="reason-step reason-toggle" aria-expanded={open}
+        aria-controls={`${uid}-p`} onClick={() => setOpen(o => !o)}>
+        <span className="step-number">{step.eventOrder}</span>
+        <div>
+          <span className="rule-chip">{step.ruleApplied}</span>{' '}
+          <Badge tone={DECISION_CLASS[step.decision?.toUpperCase()] || 'neutral'}>{step.decision}</Badge>
+        </div>
+        <ChevronDown size={15} className="muted collapse-chevron" aria-hidden="true" />
+      </button>
+      <Collapse open={open} id={`${uid}-p`} labelledBy={`${uid}-h`}>
+        <div className="reason-body">
+          <p>{step.reasoning}</p>
+          {step.sourceIds?.length > 0 && (
+            <ul className="chips" aria-label="Sumber hukum">
+              {step.sourceIds.map(s => (
+                <li key={s} className="chip">{s}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Collapse>
+    </li>
+  )
+}
+
 function ConfidenceSection({ detail, score }) {
   const flags = detail.riskFlags || []
   return (
-    <div className="result-section">
-      <div className="subheading">
-        <div>
-          <BarChart3 size={16} aria-hidden="true" /> Rincian Confidence
-          {score != null && <span className="mono">{score}/100</span>}
-        </div>
-      </div>
+    <Collapsible title={<><BarChart3 size={16} aria-hidden="true" /> Rincian Confidence{score != null && <span className="mono">{score}/100</span>}</>}>
       {detail.components?.length > 0 && (
         <div className="table-scroll">
           <table className="data-table">
@@ -360,10 +381,9 @@ function ConfidenceSection({ detail, score }) {
           ))}
         </ul>
       )}
-    </div>
+    </Collapsible>
   )
 }
-
 // ─── Tariffs (Req 18.4, 19.4, 20.4) ──────────────────────────────────────────
 
 const MISSING = 'Tidak tersedia di database untuk kode ini'

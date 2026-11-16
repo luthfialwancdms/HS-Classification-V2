@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import Collapsible from './Collapsible'
 import { Bot, ChevronDown, ChevronLeft, ChevronRight, Info, PlugZap } from 'lucide-react'
 import {
   checkAiConnection, clearTariffEstimateCache, getAiStatus, getAiUsage, getTariffEstimate, listAiRequests, setTariffEstimate,
@@ -221,8 +222,7 @@ function UsageSummary({ reloadKey }) {
 
   const d = st.data
   return (
-    <section aria-labelledby="ai-usage-title" className="result-section">
-      <div className="subheading"><div><span id="ai-usage-title">Ringkasan penggunaan</span></div></div>
+    <Collapsible title="Ringkasan penggunaan">
       {st.key !== reloadKey && !st.error && !d && <p className="hint" role="status">Memuat ringkasan…</p>}
       {st.error && <p role="alert" className="notice danger"><span>{st.error}</span></p>}
       {d && (
@@ -271,7 +271,7 @@ function UsageSummary({ reloadKey }) {
           </div>
         </>
       )}
-    </section>
+    </Collapsible>
   )
 }
 
@@ -298,9 +298,7 @@ function RequestHistory({ reloadKey }) {
   const filtered = Object.values(filters).some(Boolean)
 
   return (
-    <section aria-labelledby="ai-req-title" className="result-section">
-      <div className="subheading"><div><span id="ai-req-title">Riwayat request ke AI</span></div></div>
-
+    <Collapsible title="Riwayat request ke AI">
       <div className="toolbar toolbar-quad">
         <label className="field">
           <span>Status</span>
@@ -407,6 +405,6 @@ function RequestHistory({ reloadKey }) {
           </button>
         </nav>
       )}
-    </section>
+    </Collapsible>
   )
 }

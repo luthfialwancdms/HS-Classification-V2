@@ -427,6 +427,9 @@ button { cursor: pointer; }
 .login-notice { padding: 11px 13px; margin: 16px 0 0; border: 1px solid #dec8fa; border-radius: 9px; background: #f4edff; color: #5b3190; font-size: 13px; line-height: 1.5; }
 .login-form-wrap .notice { margin-top: 16px; }
 /* INTERPRETASI: disclaimer DJBC (G11) di login — acuan tidak punya; gaya mengikuti .login-terms v0. */
+.login-guest { margin: 22px 0 0; color: #756b7e; font-size: 14px; text-align: center; }
+.login-guest .link-button { font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.login-guest small { display: block; margin-top: 6px; font-size: 12px; line-height: 1.6; }
 .login-disclaimer { margin: 25px 0 0; color: #756b7e; font-size: 12px; line-height: 1.7; text-align: center; }
 /* INTERPRETASI: fokus keyboard terlihat untuk tombol login (acuan tidak mendefinisikan). */
 .login-provider-button:focus-visible, .login-submit:focus-visible, .login-input-wrap input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
@@ -653,3 +656,20 @@ summary:focus-visible, .reason-details > summary:focus-visible {
 .quota-meter.danger .quota-count { color: var(--red); }
 @media (max-width: 720px) { .page-title { flex-wrap: wrap; gap: 12px; } .quota-meter { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { .quota-bar > span { transition: none; } }
+
+/* Panel buka/tutup mulus: tinggi dianimasikan lewat grid 0fr -> 1fr; visibility menyembunyikan isi dari tab/pembaca layar saat tertutup */
+.collapsible { display: flex; flex-direction: column; border-top: 1px solid var(--line); padding-top: 15px; }
+.collapse-toggle { width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 800; text-align: left; cursor: pointer; border-radius: 6px; }
+.collapse-toggle > div { flex-wrap: wrap; }
+.collapse-chevron { flex-shrink: 0; color: var(--muted); transition: transform .3s ease; }
+.collapse-toggle[aria-expanded="true"] .collapse-chevron { transform: rotate(180deg); }
+.collapse-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 4px; }
+.collapse { display: grid; grid-template-rows: 0fr; visibility: hidden; opacity: 0; transition: grid-template-rows .3s ease, opacity .25s ease, visibility 0s linear .3s; }
+.collapse.open { grid-template-rows: 1fr; visibility: visible; opacity: 1; transition: grid-template-rows .3s ease, opacity .25s ease .05s, visibility 0s; }
+.collapse-inner { min-height: 0; overflow: hidden; margin: 0 -4px; padding: 0 4px; }
+.collapse-body { display: flex; flex-direction: column; gap: 10px; padding: 10px 0 4px; }
+.reason-toggle { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.reason-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.reason-toggle[aria-expanded="true"] .collapse-chevron { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .collapse, .collapse.open, .collapse-chevron { transition: none; } }
+.result-section.no-rule { border-top: 0; padding-top: 0; }

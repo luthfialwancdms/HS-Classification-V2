@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, ArrowRight, Check, ChevronDown, ClipboardCheck, History, LayoutDashboard, LockKeyhole, LogOut, Mail, Menu, MessageCircleQuestion, ShieldCheck, Sparkles } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Check, ChevronDown, ClipboardCheck, History, LayoutDashboard, LockKeyhole, LogIn, LogOut, Mail, Menu, MessageCircleQuestion, ShieldCheck, Sparkles } from 'lucide-react'
 import loginIllustration from './assets/login/login-illustration.png'
 import ClassificationForm from './components/ClassificationForm'
 import Modal from './components/Modal'
@@ -8,7 +8,7 @@ import AdminDashboard from './components/AdminDashboard'
 import HistoryPage from './components/HistoryPage'
 import ReviewPage from './components/ReviewPage'
 import QuotaMeter from './components/QuotaMeter'
-import { AUTH_EVENT, classifyWithBackend, clearToken, getQuota, getRole, getToken, login, submitAnswers } from './services/apiClient'
+import { AUTH_EVENT, classifyWithBackend, clearToken, enterGuest, getGuestQuota, getQuota, getRole, getToken, guestClassify, guestSubmitAnswers, isGuest, leaveGuest, login, submitAnswers } from './services/apiClient'
 
 // view → [path, label, roles allowed (null = everyone)]
 const VIEWS = {
@@ -24,12 +24,16 @@ const NAV_ICON = { classify: Sparkles, history: History, review: ClipboardCheck,
 const cx = (...parts) => parts.filter(Boolean).join(' ')
 
 export default function App() {
-  const [view,      setView]      = useState(viewFromPath)
+  const [viewState, setView]       = useState(viewFromPath)
   const [result,    setResult]    = useState(null)
   const [isLoading, setIsLoading] = useState(false)
   const [clarifyState, setClarifyState] = useState(null) // { facts, questions, message, candidateCodes }
 
   const [authed, setAuthed] = useState(() => !!getToken())
+  // Tamu: tanpa login, hanya menu Klasifikasi, hasil heading 4 digit, dibatasi server (lihat apiClient).
+  const [guest, setGuest] = useState(isGuest)
+  const guestMode = guest && !authed
+  const view = guestMode ? 'classify' : viewState
   // Pemakaian kuota harian pengguna ini (n/10). Dimuat saat login dan dimuat ulang setelah setiap analisis.
   const [quota, setQuota] = useState(null)
   const [quotaTick, setQuotaTick] = useState(0)
@@ -38,16 +42,17 @@ export default function App() {
   const burgerRef = useRef(null)
   const userMenuRef = useRef(null)
   const userMenuItemRef = useRef(null)
-  const role = authed ? getRole() : null
-  const allowed = (v) => !VIEWS[v][2] || VIEWS[v][2].includes(role)
+  const role = authed ? getRole() : guestMode ? 'Guest' : null
+  const allowed = (v) => guestMode ? v === 'classify' : !VIEWS[v][2] || VIEWS[v][2].includes(role)
   const isAdmin = role === 'Admin'
 
   useEffect(() => {
-    if (!authed) return
+    if (!authed && !guestMode) return
     let alive = true
-    getQuota().then(q => { if (alive) setQuota(q) }).catch(() => {})   // angka kuota bersifat tambahan: gagal memuat tidak mengganggu
+    const load = authed ? getQuota : getGuestQuota
+    load().then(q => { if (alive) setQuota(q) }).catch(() => {})   // angka kuota bersifat tambahan: gagal memuat tidak mengganggu
     return () => { alive = false }
-  }, [authed, quotaTick])
+  }, [authed, guestMode, quotaTick])
 
   useEffect(() => {
     const onPop = () => setView(viewFromPath())
@@ -89,6 +94,7 @@ export default function App() {
   const hasFinalResult = !!result && !result.error && ['DETERMINED', 'NEED_EXPERT_REVIEW', 'REJECTED'].includes(result.status)
 
   const logout = () => { clearToken(); setAuthed(false); setResult(null); setClarifyState(null); setQuota(null) }
+  const exitGuest = () => { leaveGuest(); setGuest(false); setResult(null); setClarifyState(null); setQuota(null) }
 
   const switchView = (v) => {
     history.pushState(null, '', VIEWS[v][0])
@@ -111,10 +117,12 @@ export default function App() {
     }
   }
 
-  const handleSubmit  = (form)    => { setClarifyState(null); handle(() => classifyWithBackend(form)) }
-  const handleAnswers = (answers) => handle(() => submitAnswers(clarifyState.caseId, answers))
+  const handleSubmit  = (form)    => { setClarifyState(null); handle(() => (guestMode ? guestClassify : classifyWithBackend)(form)) }
+  const handleAnswers = (answers) => handle(() => (guestMode ? guestSubmitAnswers : submitAnswers)(clarifyState.caseId, answers))
 
-  if (!authed) return <LoginScreen onLoggedIn={() => setAuthed(true)} />
+  if (!authed && !guestMode) {
+    return <LoginScreen onLoggedIn={() => { setAuthed(true); setGuest(false) }} onGuest={() => { enterGuest(); setGuest(true) }} />
+  }
 
   return (
     <div className="app-shell">
@@ -132,6 +140,11 @@ export default function App() {
           </div>
         </div>
         <div className="top-actions">
+          {guestMode ? (
+            <button type="button" className="primary-button" onClick={exitGuest}>
+              <LogIn size={16} aria-hidden="true" /> Login
+            </button>
+          ) : (
           <div className="user-menu" ref={userMenuRef}>
             <button type="button" className="user-menu-trigger" id="user-menu-trigger"
               aria-haspopup="menu" aria-expanded={userMenuOpen} aria-controls="user-menu"
@@ -150,6 +163,7 @@ export default function App() {
               </div>
             )}
           </div>
+          )}
         </div>
       </header>
 
@@ -338,7 +352,7 @@ function ClarificationBanner({ state, onSubmit, isLoading, open, onClose, return
 
 // ─── Login ─────────────────────────────────────────────────────────────────────
 
-function LoginScreen({ onLoggedIn }) {
+function LoginScreen({ onLoggedIn, onGuest }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState(null)
@@ -384,8 +398,8 @@ function LoginScreen({ onLoggedIn }) {
             <p>Continue to your customs intelligence dashboard.</p>
           </div>
           <div className="login-sso-actions">
-            <button type="button" className="login-provider-button" onClick={() => setInfo('Masuk dengan SSO belum tersedia.')}><span className="sso-glyph" aria-hidden="true">S</span> Continue with SSO <ArrowRight size={16} aria-hidden="true" /></button>
-            <button type="button" className="login-provider-button" onClick={() => setInfo('Masuk dengan Google belum tersedia.')}><span className="google-glyph" aria-hidden="true">G</span> Continue with Google <ArrowRight size={16} aria-hidden="true" /></button>
+            <button type="button" className="login-provider-button" onClick={() => setInfo('Sign in with SSO is not available yet.')}><span className="sso-glyph" aria-hidden="true">S</span> Continue with SSO <ArrowRight size={16} aria-hidden="true" /></button>
+            <button type="button" className="login-provider-button" onClick={() => setInfo('Sign in with Google is not available yet.')}><span className="google-glyph" aria-hidden="true">G</span> Continue with Google <ArrowRight size={16} aria-hidden="true" /></button>
           </div>
           {info && <p role="status" className="login-notice">{info}</p>}
           <div className="login-divider"><span>or sign in with email</span></div>
@@ -408,10 +422,14 @@ function LoginScreen({ onLoggedIn }) {
               <p role="alert" className="notice danger"><AlertTriangle size={16} aria-hidden="true" /><span>{error}</span></p>
             )}
             <button type="submit" className="login-submit" disabled={busy}>
-              {busy ? 'Memproses...' : <>Sign in <ArrowRight size={17} aria-hidden="true" /></>}
+              {busy ? 'Signing in...' : <>Sign in <ArrowRight size={17} aria-hidden="true" /></>}
             </button>
           </form>
-          <p className="login-disclaimer">Output merupakan rekomendasi, bukan penetapan resmi DJBC. Selalu verifikasi dengan ahli kepabeanan.</p>
+          <p className="login-guest">
+            Just want to try it? <button type="button" className="link-button" onClick={onGuest}>Continue as guest</button>
+            <small>Guests can only classify goods, up to 5 analyses per day, and see only the first 4 digits of the HS code.</small>
+          </p>
+          <p className="login-disclaimer">The output is a recommendation, not an official DJBC determination. Always verify with a customs expert.</p>
         </div>
       </section>
     </main>
