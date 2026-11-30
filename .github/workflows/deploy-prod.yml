@@ -59,11 +59,7 @@ jobs:
           VITE_API_URL: ${{ vars.VITE_API_URL }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if ([string]::IsNullOrWhiteSpace($env:VITE_API_URL)) {
-            Write-Error "VITE_API_URL belum di-set! Buka GitHub Repo -> Settings -> Secrets and variables -> Actions -> tab Variables -> New repository variable -> Nama: VITE_API_URL."
-            exit 1
-          }
-          Write-Host "Building Frontend UI with VITE_API_URL=$env:VITE_API_URL"
+          Write-Host "Building Frontend UI (VITE_API_URL='$env:VITE_API_URL' -> kosong = same-origin /api via AWS Load Balancer)"
           Push-Location hs-classifier
           npm ci
           npm run build

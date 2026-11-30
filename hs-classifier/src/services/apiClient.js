@@ -6,7 +6,7 @@
 
 import { notifyError } from './toast'
 
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5284'
+const BASE_URL = (import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? 'http://localhost:5284' : '')).replace(/\/+$/, '')
 
 // ─── Auth helpers ─────────────────────────────────────────────────────────────
 
