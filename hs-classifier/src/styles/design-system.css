@@ -16,8 +16,8 @@
   --card: #ffffff;
   --muted: #637572;        /* acuan #6d817d — digelapkan untuk kontras teks (4.55:1) */
   --line: #dce8e4;
-  --primary: #6600cc;      /* acuan v0 rgb(102,0,204); tema ungu diterapkan ke seluruh aplikasi (keputusan Nov 2026) */
-  --primary-dark: #4b0096;
+  --primary: #3237c2;      /* tema biru global */
+  --primary-dark: #252996;
   --navy: #183d3a;
   --green: #1b7e58;        /* acuan #1e8a61 */
   --green-bg: #e8f7ef;
@@ -25,7 +25,7 @@
   --amber-bg: #fff4dc;
   --red: #c1434a;          /* acuan #c9464d */
   --red-bg: #fff0f1;
-  --blue-bg: #f4edff;
+  --blue-bg: #eef0ff;
   --coral: #e9775c;
   --radius: 16px;
 }
@@ -43,7 +43,7 @@ button { cursor: pointer; }
 .brand-mark { width: 33px; height: 33px; display: grid; place-items: center; background: var(--navy); color: #fff; border-radius: 9px; font-size: 13px; font-weight: 800; letter-spacing: -.5px; }
 .brand-name { font-size: 17px; font-weight: 800; letter-spacing: -.2px; } /* acuan 750 — statis hanya kelipatan 100 */
 .brand-sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
-.beta { margin-left: 7px; font-size: 11px; border: 1px solid #dec8fa; color: var(--primary); background: var(--blue-bg); border-radius: 4px; padding: 3px 5px; letter-spacing: .5px; vertical-align: 2px; }
+.beta { margin-left: 7px; font-size: 11px; border: 1px solid #c2c6f5; color: var(--primary); background: var(--blue-bg); border-radius: 4px; padding: 3px 5px; letter-spacing: .5px; vertical-align: 2px; }
 .top-actions { gap: 23px; }
 .icon-button { position: relative; border: 0; background: transparent; color: #667085; display: grid; place-items: center; padding: 7px; border-radius: 8px; }
 .icon-button:hover { background: #f2f4f7; }
@@ -90,7 +90,7 @@ button { cursor: pointer; }
 .outline-button, .ghost-button, .filter-button { background: #fff; border: 1px solid var(--line); border-radius: 7px; padding: 9px 12px; color: #536070; display: inline-flex; gap: 7px; align-items: center; font-weight: 700; font-size: 13px; }
 .ghost-button { border: 0; background: transparent; padding: 7px 0; }
 .outline-button:hover, .filter-button:hover { border-color: #bec8d5; background: #f9fafb; }
-.primary-button { border: 0; border-radius: 7px; padding: 10px 14px; background: var(--primary); color: #fff; display: inline-flex; align-items: center; justify-content: center; gap: 7px; font-weight: 700; font-size: 13px; box-shadow: 0 2px 4px #6600cc26; }
+.primary-button { border: 0; border-radius: 7px; padding: 10px 14px; background: var(--primary); color: #fff; display: inline-flex; align-items: center; justify-content: center; gap: 7px; font-weight: 700; font-size: 13px; box-shadow: 0 2px 4px #3237c226; }
 .primary-button:hover { background: var(--primary-dark); }
 .danger-button { background: var(--red-bg); color: var(--red); border: 1px solid #ffd0d5; border-radius: 7px; padding: 10px; font-weight: 700; }
 /* rev1 butir 7: tombol Reset ber-isi (tonal teal) — bukan teks polos. */
@@ -128,14 +128,14 @@ button { cursor: pointer; }
 /* rev2 butir 3: radio/checkbox dikecualikan (`:where` menjaga spesifisitas) — kalau tidak, width:100%,
    padding, border, dan background kotak teks ikut mengenai radio di dalam .field dan menggesernya. */
 .field input:where(:not([type=radio], [type=checkbox])), .field select, .field textarea, .search input, .inline-input input { width: 100%; border: 1px solid #dfe4ea; border-radius: 6px; padding: 9px 10px; outline: 0; color: var(--foreground); background: #fff; font-size: 13px; }
-.field input:where(:not([type=radio], [type=checkbox])):focus, .field select:focus, .field textarea:focus, .search:focus-within { border-color: #b58be6; box-shadow: 0 0 0 3px #6600cc14; }
+.field input:where(:not([type=radio], [type=checkbox])):focus, .field select:focus, .field textarea:focus, .search:focus-within { border-color: #8d91eb; box-shadow: 0 0 0 3px #3237c214; }
 .field textarea { resize: vertical; }
 .select-wrap { position: relative; }
 .field select { appearance: none; padding-right: 30px; }
 .select-wrap svg { position: absolute; right: 10px; top: 10px; color: var(--muted); pointer-events: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { background: #fff; border: 1px solid #dfe4ea; color: #667085; border-radius: 6px; padding: 7px 9px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
-.chip.selected { background: var(--blue-bg); border-color: #c9a8f0; color: var(--primary); font-weight: 700; }
+.chip.selected { background: var(--blue-bg); border-color: #b4b9f2; color: var(--primary); font-weight: 700; }
 .radio-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 13px; }
 .radio-grid fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .radio-grid legend { margin-bottom: 7px; line-height: 1.35; }
@@ -157,7 +157,7 @@ button { cursor: pointer; }
 /* ── Hasil analisis ──────────────────────────────────────────────────────── */
 .result-content { display: flex; flex-direction: column; gap: 15px; }
 .result-hero { padding: 18px; border-radius: 9px; background: linear-gradient(135deg, #f6f0ff, #faf6ff); border: 1px solid #e4d5f7; display: flex; justify-content: space-between; align-items: flex-start; }
-.result-label { color: #6a3fa6; font-size: 11px; font-weight: 800; letter-spacing: 1px; }
+.result-label { color: #2b30a8; font-size: 11px; font-weight: 800; letter-spacing: 1px; }
 .hs-code { color: var(--navy); font-family: monospace; font-size: 33px; font-weight: 800; letter-spacing: -1px; margin: 7px 0 5px; }
 .result-hero p { margin: 0; color: #4d5f5b; font-size: 13px; }
 .badge { display: inline-flex; align-items: center; gap: 5px; border-radius: 100px; padding: 5px 8px; font-size: 11px; font-weight: 800; white-space: nowrap; }
@@ -271,7 +271,7 @@ button { cursor: pointer; }
 .expert-panel .subheading { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .expert-panel .panel-help { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .candidate { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 7px; padding: 10px; margin: 8px 0; }
-.candidate.selected { border-color: #c9a8f0; background: #faf6ff; }
+.candidate.selected { border-color: #b4b9f2; background: #f5f6ff; }
 .candidate > div { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .candidate code { font: 700 13px monospace; color: var(--primary); }
 .candidate span { color: var(--muted); font-size: 11px; }
@@ -420,11 +420,11 @@ button { cursor: pointer; }
 .login-input-wrap { position: relative; display: flex; align-items: center; }
 .login-input-wrap > svg { position: absolute; left: 14px; color: #8a7f93; pointer-events: none; }
 .login-input-wrap input { width: 100%; height: 46px; padding: 0 14px 0 42px; border: 1px solid #e4dfea; border-radius: 10px; outline: none; background: #fff; color: #281d36; font-size: 14px; }
-.login-input-wrap input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px #6600cc14; }
+.login-input-wrap input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px #3237c214; }
 .login-submit { margin-top: 3px; border: 0; background: var(--primary); color: #fff; }
 .login-submit:hover:not(:disabled) { background: var(--primary-dark); }
 .login-submit:disabled { opacity: .5; cursor: not-allowed; }
-.login-notice { padding: 11px 13px; margin: 16px 0 0; border: 1px solid #dec8fa; border-radius: 9px; background: #f4edff; color: #5b3190; font-size: 13px; line-height: 1.5; }
+.login-notice { padding: 11px 13px; margin: 16px 0 0; border: 1px solid #c2c6f5; border-radius: 9px; background: #eef0ff; color: #252996; font-size: 13px; line-height: 1.5; }
 .login-form-wrap .notice { margin-top: 16px; }
 /* INTERPRETASI: disclaimer DJBC (G11) di login — acuan tidak punya; gaya mengikuti .login-terms v0. */
 .login-guest { margin: 22px 0 0; color: #756b7e; font-size: 14px; text-align: center; }
@@ -483,8 +483,8 @@ body.modal-open { overflow: hidden; }
 /* Pilihan panjang (uraian BTKI): gaya .candidate, teks penuh. */
 .choice-list { display: flex; flex-direction: column; gap: 6px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .choice { display: flex; align-items: flex-start; gap: 10px; text-align: left; line-height: 1.45; border: 1px solid #dfe4ea; border-radius: 6px; padding: 9px 10px; font-size: 13px; color: var(--foreground); background: #fff; cursor: pointer; }
-.choice:hover { border-color: #c9a8f0; background: #faf6ff; }
-.choice:has(input:checked) { border-color: #c9a8f0; background: var(--blue-bg); }
+.choice:hover { border-color: #b4b9f2; background: #f5f6ff; }
+.choice:has(input:checked) { border-color: #b4b9f2; background: var(--blue-bg); }
 /* rev2 butir 3: kotak radio/checkbox berukuran tetap 16px di kiri; margin atas = (tinggi baris − 16px) / 2
    agar sejajar dengan baris pertama teks. */
 .choice input, .candidate input, .check-row input { flex: none; width: 16px; height: 16px; }
@@ -595,7 +595,7 @@ body.modal-open { overflow: hidden; }
 .data-table .primary-button, .data-table .outline-button, .data-table .danger-button { height: auto; min-height: 28px; padding: 4px 9px; font-size: 12px; margin: 0; }
 .decision-cell { display: flex; flex-direction: column; gap: 4px; min-width: 190px; }
 .cell-input { width: 100%; border: 1px solid #dfe4ea; border-radius: 6px; padding: 6px 8px; font-size: 12px; background: #fff; color: var(--foreground); }
-.cell-input:focus { outline: 0; border-color: #b58be6; box-shadow: 0 0 0 3px #6600cc14; }
+.cell-input:focus { outline: 0; border-color: #8d91eb; box-shadow: 0 0 0 3px #3237c214; }
 .diff-block { border-top: 1px solid #f0f2f5; padding-top: 10px; margin-top: 10px; }
 .diff-block > summary { cursor: pointer; font-size: 13px; font-weight: 700; color: #536070; }
 .code-block { background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-family: monospace; font-size: 12px; line-height: 1.5; overflow: auto; max-height: 260px; margin: 8px 0 0; }

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, BookOpen, Bot, Check, ChevronDown, Download, FileCheck2, FileText, Plus, UploadCloud } from 'lucide-react'
+import { AlertTriangle, BookOpen, Bot, Check, ChevronDown, Download, FileCheck2, FileText, Plus, UploadCloud, Users } from 'lucide-react'
 import { apiFetch } from '../services/apiClient'
 import AiStatusPanel from './AiStatusPanel'
+import UsersRolesPanel from './UsersRolesPanel'
 import Collapsible from './Collapsible'
 
 // Admin Data Center (Task 18.2) — thin UI over the existing /api/admin endpoints.
@@ -13,6 +14,7 @@ const TABS = [
   ['ambiguity','Antrian Ambiguitas', AlertTriangle],
   ['template', 'Template CSV/Excel', FileText],
   ['ai',       'Status AI', Bot],
+  ['users',    'User & Role', Users],
 ]
 
 const cx = (...parts) => parts.filter(Boolean).join(' ')
@@ -116,6 +118,7 @@ export default function AdminDashboard() {
           {tab === 'ambiguity'&& <BatchesPanel versions={versions} reload={reload} batchId={batchId} setBatchId={setBatchId} pendingOnly />}
           {tab === 'template' && <TemplatePanel versions={versions} reload={reload} />}
           {tab === 'ai'       && <AiStatusPanel />}
+          {tab === 'users'    && <UsersRolesPanel />}
         </div>
       </div>
     </div>
@@ -295,9 +298,12 @@ function VersionsPanel({ versions, reload }) {
   return (
     <>
       <div className="content-heading">
-        <div>
-          <h2>Versi Nomenklatur</h2>
-          <p>Kelola versi nomenklatur dan status publikasinya.</p>
+        <div className="content-heading-lead">
+          <span className="content-heading-icon" aria-hidden="true"><BookOpen size={19} /></span>
+          <div>
+            <h2>Versi Nomenklatur</h2>
+            <p>Kelola versi nomenklatur dan status publikasinya.</p>
+          </div>
         </div>
       </div>
 
@@ -426,9 +432,14 @@ function BatchesPanel({ versions, reload, batchId, setBatchId, pendingOnly = fal
   return (
     <>
       <div className="content-heading">
-        <div>
-          <h2>{pendingOnly ? 'Antrian Ambiguitas' : 'Laporan Validasi'}</h2>
-          <p>{pendingOnly ? 'Node yang menunggu keputusan struktur.' : 'Ringkasan hasil parsing dan validasi impor.'}</p>
+        <div className="content-heading-lead">
+          <span className="content-heading-icon" aria-hidden="true">
+            {pendingOnly ? <AlertTriangle size={19} /> : <FileCheck2 size={19} />}
+          </span>
+          <div>
+            <h2>{pendingOnly ? 'Antrian Ambiguitas' : 'Laporan Validasi'}</h2>
+            <p>{pendingOnly ? 'Node yang menunggu keputusan struktur.' : 'Ringkasan hasil parsing dan validasi impor.'}</p>
+          </div>
         </div>
       </div>
 
@@ -668,9 +679,12 @@ function DocxPanel({ versions, reload, openBatch }) {
   return (
     <>
       <div className="content-heading">
-        <div>
-          <h2>Upload Dokumen</h2>
-          <p>Parse &amp; dry run dokumen BTKI, Explanatory Notes, atau Catatan Bagian/Bab.</p>
+        <div className="content-heading-lead">
+          <span className="content-heading-icon" aria-hidden="true"><UploadCloud size={19} /></span>
+          <div>
+            <h2>Upload Dokumen</h2>
+            <p>Parse &amp; dry run dokumen BTKI, Explanatory Notes, atau Catatan Bagian/Bab.</p>
+          </div>
         </div>
       </div>
 
@@ -821,9 +835,12 @@ function TemplatePanel({ versions, reload }) {
   return (
     <>
       <div className="content-heading">
-        <div>
-          <h2>Template CSV/Excel</h2>
-          <p>Unduh template, validasi, preview diff, lalu commit ke versi target.</p>
+        <div className="content-heading-lead">
+          <span className="content-heading-icon" aria-hidden="true"><FileText size={19} /></span>
+          <div>
+            <h2>Template CSV/Excel</h2>
+            <p>Unduh template, validasi, preview diff, lalu commit ke versi target.</p>
+          </div>
         </div>
       </div>
 

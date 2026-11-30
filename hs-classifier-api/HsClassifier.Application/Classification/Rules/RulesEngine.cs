@@ -1,4 +1,4 @@
-﻿using HsClassifier.Domain.Classification;
+using HsClassifier.Domain.Classification;
 
 namespace HsClassifier.Application.Classification.Rules;
 
@@ -439,13 +439,32 @@ public class RulesEngine(EssentialCharacterOptions? essentialCharacter = null)
         var prefixes = pool.Select(c => c[..level]).Distinct().ToList();
         string BranchLabel(string prefix)
         {
-            // Own text only if it actually distinguishes: source data sometimes repeats the heading
-            // text on every 6-digit row (8517.13 and 8517.14 looked identical)
-            if (level < 10 && h.ParentDescriptions.TryGetValue(prefix, out var own)
-                && prefixes.Count(p => h.ParentDescriptions.GetValueOrDefault(p) == own) == 1)
-                return Clean(own);
             var lines = pool.Where(c => c.StartsWith(prefix)).ToList();
             if (lines.Count == 1) return Label(h, lines[0]);
+
+            // At 5-digit level (6 chars, e.g. 8703.8), prefer the 6-digit subheading text (7 chars, e.g. 8703.80)
+            // when it exists and is not bare "Lain-lain", because 5-digit rows in BTKI are often synthetic groupings.
+            if (level == 6)
+            {
+                var sixes = lines.Select(c => c[..7]).Distinct()
+                    .Select(s => Clean(h.ParentDescriptions.GetValueOrDefault(s)))
+                    .Where(t => !string.IsNullOrEmpty(t) && !t.Equals("Lain-lain", StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (sixes.Count == 1) return sixes[0];
+                if (sixes.Count > 1)
+                {
+                    var joinedSixes = string.Join("; ", sixes);
+                    return joinedSixes.Length > 180 ? joinedSixes[..180] + "…" : joinedSixes;
+                }
+            }
+
+            // Own text only if it actually distinguishes (never show bare "Lain-lain" when child lines explain the branch)
+            if (level < 10 && h.ParentDescriptions.TryGetValue(prefix, out var own)
+                && !Clean(own).Equals("Lain-lain", StringComparison.OrdinalIgnoreCase)
+                && prefixes.Count(p => string.Equals(Clean(h.ParentDescriptions.GetValueOrDefault(p)), Clean(own), StringComparison.OrdinalIgnoreCase)) == 1)
+                return Clean(own);
+
             // No text for this branch in the data: describe it by its tariff lines
             var specific = lines.Select(c => Label(h, c)).Where(l => !l.StartsWith("Lain-lain", StringComparison.OrdinalIgnoreCase)).Distinct();
             var joined = string.Join("; ", specific);

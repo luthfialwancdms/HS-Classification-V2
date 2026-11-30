@@ -1,4 +1,4 @@
-﻿using System.Text.RegularExpressions;
+using System.Text.RegularExpressions;
 using HsClassifier.Application.Interfaces;
 using HsClassifier.Application.Classification;
 using HsClassifier.Domain.Classification;
@@ -412,12 +412,12 @@ public class CandidateGeneratorService(HsClassifierDbContext db, IVersionManager
                 n.SourceId ?? $"en:{c.Code}")));
 
         // Whole hierarchy of the heading: 4-digit heading text, 6-digit subheadings, 8-digit lines.
-        // ponytail: capped at 150 rows per heading; raise if a heading has more nodes.
+        // Load all nodes for the heading (8703 has ~497 rows, 8704 ~255 rows; capping at 150 dropped 8703.4–8703.9).
         var nodes = await db.BtkiTariffLines
             .Where(t => t.VersionId == versionId && t.IsActive && t.HeadingCode == c.Code)
             .OrderBy(t => t.Code)
             .Select(t => new { t.Code, t.DescriptionId, t.DescriptionEn, t.SourceId })
-            .Take(150).ToListAsync(ct);
+            .ToListAsync(ct);
         // Source CSV contains duplicate rows for some codes (e.g. 8504.50.20); first one wins
         nodes = nodes.DistinctBy(n => n.Code).ToList();
         static string Text(string id, string? en) => string.IsNullOrWhiteSpace(en) ? id : $"{id} / {en}";

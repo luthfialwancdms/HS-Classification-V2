@@ -1,4 +1,4 @@
-﻿using HsClassifier.Application.Interfaces;
+using HsClassifier.Application.Interfaces;
 using HsClassifier.Infrastructure.Template;
 using Microsoft.Extensions.Configuration;
 using HsClassifier.Infrastructure.Parsing;
@@ -21,11 +21,12 @@ public static class DependencyInjection
         services.AddScoped<CandidateGeneratorService>();
         services.AddScoped<ClassificationValidator>();
         services.AddScoped<TariffLookupService>();
-        // AI term-fallback provider is config-selectable: Ai:Provider = groq (default) | gemini
+        services.AddSingleton<AiConfigService>();
+        // AI term-fallback provider is config-selectable: Ai:Provider = groq (default) | gemini (DB override or config)
         services.AddScoped<IAiProvider>(sp =>
         {
-            var cfg = sp.GetRequiredService<IConfiguration>();
-            return cfg["Ai:Provider"]?.Trim().ToLowerInvariant() == "gemini"
+            var provider = sp.GetRequiredService<AiConfigService>().GetCurrent().Provider;
+            return provider == "gemini"
                 ? ActivatorUtilities.CreateInstance<GeminiTermSuggester>(sp)
                 : ActivatorUtilities.CreateInstance<GroqTermSuggester>(sp);
         });

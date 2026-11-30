@@ -45,7 +45,8 @@ public class AppUser
     public int Id { get; set; }
     public string Email { get; set; } = string.Empty;
     public string PasswordHash { get; set; } = string.Empty;
-    public UserRole Role { get; set; } = UserRole.Classifier;
+    /// <summary>Name of an <see cref="AppRole"/>; built-in names are in <see cref="UserRole"/>.</summary>
+    public string Role { get; set; } = nameof(UserRole.Classifier);
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public bool IsActive { get; set; } = true;
 }

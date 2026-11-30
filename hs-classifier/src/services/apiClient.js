@@ -4,6 +4,8 @@
  * browser no longer calls any LLM directly.
  */
 
+import { notifyError } from './toast'
+
 const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5284'
 
 // ─── Auth helpers ─────────────────────────────────────────────────────────────
@@ -65,7 +67,9 @@ export async function apiFetch(path, options = {}, attempt = 0) {
   } catch {
     // Network error (server down / CORS / offline)
     if (attempt < MAX_RETRIES) { await sleep(500 * 2 ** attempt); return apiFetch(path, options, attempt + 1) }
-    throw new Error('Tidak dapat terhubung ke server backend. Pastikan API berjalan.')
+    const msg = 'Tidak dapat terhubung ke server backend. Pastikan API berjalan.'
+    if (!options.silent) notifyError(msg)
+    throw new Error(msg)
   }
 
   if (TRANSIENT.has(res.status) && attempt < MAX_RETRIES) {
@@ -80,7 +84,9 @@ export async function apiFetch(path, options = {}, attempt = 0) {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
-    throw new Error(body?.message || FRIENDLY_STATUS[res.status] || `Kesalahan API (${res.status})`)
+    const msg = body?.message || FRIENDLY_STATUS[res.status] || `Kesalahan API (${res.status})`
+    if (!options.silent) notifyError(msg)
+    throw new Error(msg)
   }
 
   const type = res.headers.get('content-type') || ''
@@ -109,6 +115,7 @@ function mapFormToFacts(form) {
     commercial_name:   form.nama_dagang       || null,
     generic_name:      form.nama_generik      || null,
     material:          form.material_utama?.join(', ') || null,
+    form:              form.bentuk_fisik      || null,
     primary_function:  form.fungsi_utama      || null,
     mobility:          form.mobilitas         || null,
     operating_area:    form.area_operasi      || null,
@@ -225,7 +232,7 @@ export async function loadCase(caseId) {
 }
 
 export function getReasoning(caseId) {
-  return apiFetch(`/api/classification/${caseId}/reasoning`)
+  return apiFetch(`/api/classification/${caseId}/reasoning`, { silent: true })
 }
 
 // ─── Expert review ────────────────────────────────────────────────────────────
@@ -263,7 +270,7 @@ export async function exportCase(caseId, format) {
 
 /** Official BTKI line for a code, or null when it does not exist in the active version. */
 export const lookupCode = (code) =>
-  apiFetch(`/api/btki/${encodeURIComponent(code)}`).catch(() => null)
+  apiFetch(`/api/btki/${encodeURIComponent(code)}`, { silent: true }).catch(() => null)
 
 // ─── BTKI search ──────────────────────────────────────────────────────────────
 
@@ -284,11 +291,40 @@ function mapConfidence(c) {
   return 'RENDAH'
 }
 
+// ─── User & role management (Admin) ───────────────────────────────────────────
+
+const send = (method, path, body) => apiFetch(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+
+export function listUsers({ search, role, isActive, page = 1, pageSize = 20 } = {}) {
+  const p = new URLSearchParams({ page, pageSize })
+  if (search) p.set('search', search)
+  if (role) p.set('role', role)
+  if (isActive !== undefined && isActive !== '') p.set('isActive', isActive)
+  return apiFetch(`/api/admin/users?${p}`)
+}
+export const createUser = (email, password, role) => send('POST', '/api/admin/users', { email, password, role })
+export const updateUser = (id, changes) => send('PUT', `/api/admin/users/${id}`, changes)
+export const deleteUser = (id) => send('DELETE', `/api/admin/users/${id}`)
+export const resetUserPassword = (id, newPassword) => send('POST', `/api/admin/users/${id}/reset-password`, { newPassword })
+
+export const listRoles = () => apiFetch('/api/admin/roles')
+export const createRole = (name, description) => send('POST', '/api/admin/roles', { name, description })
+export const updateRole = (id, changes) => send('PUT', `/api/admin/roles/${id}`, changes)
+export const deleteRole = (id) => send('DELETE', `/api/admin/roles/${id}`)
+
 // ─── AI status (Admin) ────────────────────────────────────────────────────────
 // Additive. GET status only reads the last result held by the server; POST check makes one small request to the AI.
 
 /** Last connection check from server memory (does not call the AI). */
 export const getAiStatus = () => apiFetch('/api/admin/ai/status')
+
+/** Runtime AI provider settings (API key is always masked, never returned plaintext). */
+export const getAiConfig = (provider) =>
+  apiFetch(provider ? `/api/admin/ai/config?provider=${encodeURIComponent(provider)}` : '/api/admin/ai/config')
+export const saveAiConfig = (cfg) =>
+  apiFetch('/api/admin/ai/config', { method: 'PUT', body: JSON.stringify(cfg) })
+export const resetAiConfig = () =>
+  apiFetch('/api/admin/ai/config/reset', { method: 'POST' })
 
 /** One small live request to the AI. The server allows at most one real check per ~10 s and otherwise returns the cached result (`dariCache`). */
 export const checkAiConnection = () => apiFetch('/api/admin/ai/check', { method: 'POST' })

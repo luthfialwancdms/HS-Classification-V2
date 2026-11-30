@@ -8,6 +8,7 @@ import AdminDashboard from './components/AdminDashboard'
 import HistoryPage from './components/HistoryPage'
 import ReviewPage from './components/ReviewPage'
 import QuotaMeter from './components/QuotaMeter'
+import ToastContainer from './components/Toast'
 import { AUTH_EVENT, classifyWithBackend, clearToken, enterGuest, getGuestQuota, getQuota, getRole, getToken, guestClassify, guestSubmitAnswers, isGuest, leaveGuest, login, submitAnswers } from './services/apiClient'
 
 // view → [path, label, roles allowed (null = everyone)]
@@ -121,11 +122,17 @@ export default function App() {
   const handleAnswers = (answers) => handle(() => (guestMode ? guestSubmitAnswers : submitAnswers)(clarifyState.caseId, answers))
 
   if (!authed && !guestMode) {
-    return <LoginScreen onLoggedIn={() => { setAuthed(true); setGuest(false) }} onGuest={() => { enterGuest(); setGuest(true) }} />
+    return (
+      <>
+        <ToastContainer />
+        <LoginScreen onLoggedIn={() => { setAuthed(true); setGuest(false) }} onGuest={() => { enterGuest(); setGuest(true) }} />
+      </>
+    )
   }
 
   return (
     <div className="app-shell">
+      <ToastContainer />
       <header className="topbar">
         <div className="brand">
           <button ref={burgerRef} type="button" className="mobile-menu" aria-label="Buka menu navigasi"

@@ -76,7 +76,8 @@ public static class AiCall
 
     /// <summary>Shared by both providers: send one small request with a hard timeout and keep metadata only.</summary>
     public static async Task<AiProbeResult> ProbeAsync(HttpClient http, HttpRequestMessage req, string provider, string? host,
-        Func<JsonElement, (int? Prompt, int? Completion, int? Total)> usage, CancellationToken ct)
+        Func<JsonElement, (int? Prompt, int? Completion, int? Total)> usage, CancellationToken ct,
+        Action<HttpResponseMessage, string>? onHttpError = null)
     {
         var sw = Stopwatch.StartNew();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -88,7 +89,10 @@ public static class AiCall
             sw.Stop();
             var status = (int)res.StatusCode;
             if (!res.IsSuccessStatusCode)
+            {
+                onHttpError?.Invoke(res, body);
                 return new(false, (int)sw.ElapsedMilliseconds, new(provider, host, status, HttpError(status), null, null, null));
+            }
 
             (int? P, int? C, int? T) tokens = (null, null, null);
             try { using var doc = JsonDocument.Parse(body); tokens = usage(doc.RootElement); }

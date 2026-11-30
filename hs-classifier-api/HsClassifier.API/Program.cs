@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -84,6 +84,19 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidateAudience        = true,
             ValidAudience           = builder.Configuration["Jwt:Audience"] ?? "HsClassifierClient",
             ClockSkew               = TimeSpan.Zero,
+        };
+        // Re-check the user on every request: deactivated users, or users whose role changed since login, must sign in again.
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async ctx =>
+            {
+                var idText = ctx.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+                var tokenRole = ctx.Principal?.FindFirstValue(ClaimTypes.Role);
+                var db = ctx.HttpContext.RequestServices.GetRequiredService<HsClassifierDbContext>();
+                var ok = int.TryParse(idText, out var id)
+                    && await db.AppUsers.AnyAsync(u => u.Id == id && u.IsActive && u.Role == tokenRole);
+                if (!ok) ctx.Fail("User tidak aktif atau role telah berubah.");
+            },
         };
     });
 // Secure by default: every endpoint requires a valid JWT unless marked [AllowAnonymous]

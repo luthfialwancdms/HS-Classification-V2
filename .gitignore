@@ -1,5 +1,6 @@
 # IDE and user settings
 .vs/
+.vscode/
 .idea/
 *.suo
 *.user
@@ -56,3 +57,10 @@ graphify-out/
 
 # Local UI design archive
 /ui-design-for-hs-classification-intelligence.zip
+/ui-design-for-hs-classification-intelligence/
+
+# Server setup files & private keys (NEVER commit)
+/Setup/
+/Setup.zip
+*.pem
+*.ppk

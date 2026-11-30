@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using HsClassifier.Domain.Entities;
 using HsClassifier.Domain.Enums;
 using HsClassifier.Infrastructure.Persistence;
@@ -289,13 +289,31 @@ public class BtkiCsvSeeder(HsClassifierDbContext db, ILogger<BtkiCsvSeeder> logg
             rates.Count, unparsed, notInDb);
     }
 
+    /// <summary>Makes sure the four built-in roles exist in AppRoles (idempotent; runs on every startup).</summary>
+    public async Task EnsureSystemRolesAsync(CancellationToken ct = default)
+    {
+        var descriptions = new Dictionary<string, string>
+        {
+            [nameof(UserRole.Admin)] = "Akses penuh: kelola pengguna, role, data BTKI, dan pengaturan AI.",
+            [nameof(UserRole.Classifier)] = "Membuat klasifikasi HS dan melihat riwayat miliknya.",
+            [nameof(UserRole.Viewer)] = "Hanya melihat; tidak dapat membuat klasifikasi.",
+            [nameof(UserRole.ExpertReviewer)] = "Mereview dan memutuskan kasus yang butuh ahli.",
+        };
+        var existing = await db.AppRoles.Select(r => r.Name).ToListAsync(ct);
+        foreach (var (name, desc) in descriptions)
+            if (!existing.Contains(name))
+                db.AppRoles.Add(new AppRole { Name = name, Description = desc, IsSystem = true, IsActive = true });
+        await db.SaveChangesAsync(ct);
+    }
+
     /// <summary>
     /// Creates the first Admin when no Admin exists. Credentials come from config
     /// (Seed:AdminEmail / Seed:AdminPassword, e.g. env vars or user-secrets) — never hardcoded.
     /// </summary>
     public async Task EnsureAdminAsync(string? email, string? password, CancellationToken ct = default)
     {
-        if (await db.AppUsers.AnyAsync(u => u.Role == UserRole.Admin && u.IsActive, ct)) return;
+        await EnsureSystemRolesAsync(ct);
+        if (await db.AppUsers.AnyAsync(u => u.Role == nameof(UserRole.Admin) && u.IsActive, ct)) return;
         if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password) || password.Length < 8)
         {
             logger.LogWarning("No Admin user exists. Set Seed:AdminEmail and Seed:AdminPassword (min 8 chars) to create one.");
@@ -305,7 +323,7 @@ public class BtkiCsvSeeder(HsClassifierDbContext db, ILogger<BtkiCsvSeeder> logg
         var existing = await db.AppUsers.FirstOrDefaultAsync(u => u.Email == email, ct);
         if (existing is not null)
         {
-            existing.Role = UserRole.Admin; existing.IsActive = true;
+            existing.Role = nameof(UserRole.Admin); existing.IsActive = true;
             existing.PasswordHash = Services.PasswordHashing.Hash(password);
         }
         else
@@ -313,7 +331,7 @@ public class BtkiCsvSeeder(HsClassifierDbContext db, ILogger<BtkiCsvSeeder> logg
             db.AppUsers.Add(new AppUser
             {
                 Email = email, PasswordHash = Services.PasswordHashing.Hash(password),
-                Role = UserRole.Admin, IsActive = true,
+                Role = nameof(UserRole.Admin), IsActive = true,
             });
         }
         await db.SaveChangesAsync(ct);

@@ -15,3 +15,5 @@ docs/*.pptx
 *.svg
 archify-demo.html
 docs/hs_v2_architecture.html
+Setup/
+*.pem

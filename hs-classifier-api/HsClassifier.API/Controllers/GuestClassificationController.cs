@@ -43,7 +43,7 @@ public class GuestClassificationController(
         try
         {
             // Inactive and with a random hash: nobody can sign in as this user.
-            var user = new AppUser { Email = GuestEmail, Role = UserRole.Viewer, IsActive = false,
+            var user = new AppUser { Email = GuestEmail, Role = nameof(UserRole.Viewer), IsActive = false,
                 PasswordHash = PasswordHashing.Hash(Guid.NewGuid().ToString("N")) };
             db.AppUsers.Add(user);
             await db.SaveChangesAsync();

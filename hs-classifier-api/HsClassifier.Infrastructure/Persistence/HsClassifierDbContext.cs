@@ -20,6 +20,7 @@ public class HsClassifierDbContext : DbContext
     public DbSet<ClassificationCase> ClassificationCases => Set<ClassificationCase>();
     public DbSet<ReasoningEvent> ReasoningEvents => Set<ReasoningEvent>();
     public DbSet<AppUser> AppUsers => Set<AppUser>();
+    public DbSet<AppRole> AppRoles => Set<AppRole>();
     public DbSet<ExpertCorrection> ExpertCorrections => Set<ExpertCorrection>();
     public DbSet<ImportBatch> ImportBatches => Set<ImportBatch>();
     public DbSet<AmbiguityItem> AmbiguityItems => Set<AmbiguityItem>();
@@ -191,13 +192,22 @@ public class HsClassifierDbContext : DbContext
              .OnDelete(DeleteBehavior.Cascade);
         });
 
+        // AppRole
+        modelBuilder.Entity<AppRole>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(50).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(200);
+            e.HasIndex(x => x.Name).IsUnique();
+        });
+
         // AppUser
         modelBuilder.Entity<AppUser>(e =>
         {
             e.HasKey(x => x.Id);
             e.Property(x => x.Email).HasMaxLength(200).IsRequired();
             e.Property(x => x.PasswordHash).HasMaxLength(500).IsRequired();
-            e.Property(x => x.Role).HasConversion<string>();
+            e.Property(x => x.Role).HasMaxLength(50).IsRequired();
             e.HasIndex(x => x.Email).IsUnique();
         });
 

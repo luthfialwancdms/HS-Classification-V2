@@ -5,6 +5,8 @@ import SelectField from './SelectField'
 import RadioGroupField from './RadioGroupField'
 import MultiSelectField from './MultiSelectField'
 import TextField from './TextField'
+import Collapsible from './Collapsible'
+import { notifyError } from '../services/toast'
 
 const INITIAL_STATE = {
   nama_dagang: '',
@@ -12,6 +14,7 @@ const INITIAL_STATE = {
   spesifikasi: '',
   keterangan_tambahan: '',
   material_utama: [],
+  bentuk_fisik: '',
   kondisi_impor: '',
   fungsi_utama: '',
   cara_kerja: [],
@@ -29,22 +32,20 @@ const SECTIONS = [
     fields: ['nama_dagang', 'nama_generik'],
   },
   {
-    title: '2. Fisik & Material',
-    fields: ['material_utama', 'kondisi_impor'],
+    title: '2. Wujud, Material & Kondisi',
+    fields: ['material_utama', 'bentuk_fisik', 'kondisi_impor'],
   },
   {
-    title: '3. Fungsi & Cara Kerja',
-    fields: ['fungsi_utama', 'cara_kerja', 'mobilitas'],
+    title: '3. Fungsi & Sektor Pengguna',
+    fields: ['fungsi_utama', 'sektor'],
   },
   {
-    title: '4. Konteks Penggunaan',
-    fields: ['area_operasi', 'sektor'],
-  },
-  {
-    title: '5. Karakteristik Tambahan',
+    title: '4. Karakteristik Tambahan',
     fields: ['apakah_part', 'apakah_set', 'ada_komponen_tambahan', 'spesifikasi', 'keterangan_tambahan'],
   },
 ]
+
+const MACHINE_FIELDS = ['cara_kerja', 'mobilitas', 'area_operasi']
 
 // Field yang butuh lebar penuh di grid 2 kolom (chip & textarea panjang).
 const WIDE = new Set(['material_utama', 'cara_kerja', 'spesifikasi', 'keterangan_tambahan'])
@@ -63,7 +64,8 @@ export default function ClassificationForm({ onSubmit, isLoading, onReset, submi
   const handleSubmit = (e) => {
     e.preventDefault()
     if (!form.nama_generik.trim()) {
-      alert('Nama generik barang wajib diisi.')
+      notifyError('Nama generik barang wajib diisi.')
+      document.getElementById('nama_generik')?.focus()
       return
     }
     onSubmit(form)
@@ -156,18 +158,26 @@ export default function ClassificationForm({ onSubmit, isLoading, onReset, submi
               </div>
             ))}
           </div>
-          {section.fields.includes('cara_kerja') && needsCaraKerja && (
+          {section.fields.includes('fungsi_utama') && needsCaraKerja && (
             <p role="status" className="notice" id="cara-kerja-hint">
               <AlertTriangle size={16} aria-hidden="true" />
               <span>
-                Cara kerja belum diisi. Untuk barang transportasi atau mesin, pilih apakah barang digerakkan tenaga manual,
-                motor listrik, atau mesin bensin/diesel. Tanpa itu sistem bisa salah memilih antara pos bermotor dan tidak bermotor
-                (misalnya sepeda biasa dan sepeda motor).
+                Detail penggerak belum diisi. Untuk barang transportasi atau mesin, buka bagian "Detail Teknis Mesin / Kendaraan" di bawah dan pilih apakah digerakkan manual, motor listrik, atau mesin bensin/diesel.
               </span>
             </p>
           )}
         </div>
       ))}
+
+      <Collapsible title="Detail Teknis Mesin / Kendaraan (opsional)">
+        <div className="form-grid">
+          {MACHINE_FIELDS.map((key) => (
+            <div key={key} className={WIDE.has(key) ? 'span-2' : undefined}>
+              {renderField(key)}
+            </div>
+          ))}
+        </div>
+      </Collapsible>
 
       <button type="submit" ref={submitRef} disabled={isLoading} className="primary-button analyze">
         <Zap size={17} aria-hidden="true" /> {isLoading ? 'Menganalisis...' : 'Analisis HS Code'}

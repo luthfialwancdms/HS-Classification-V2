@@ -28,6 +28,9 @@ public class AiConnectionChecker(IServiceScopeFactory scopes, IAiUsageRecorder r
     /// <summary>Result of the last real check since the server started; null if none yet.</summary>
     public AiStatusSnapshot? Last => _last;
 
+    /// <summary>Clears the cached snapshot so the next check tests the updated provider/key immediately.</summary>
+    public void Reset() { _last = null; _lastAt = default; }
+
     public async Task<AiCheckOutcome> CheckAsync(CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct);

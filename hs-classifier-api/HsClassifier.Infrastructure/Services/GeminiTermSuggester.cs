@@ -11,20 +11,23 @@ namespace HsClassifier.Infrastructure.Services;
 /// transport differs — system prompt as systemInstruction, key via X-goog-api-key header,
 /// JSON forced with responseMimeType.
 /// </summary>
-public class GeminiTermSuggester(IConfiguration config, ILogger<GeminiTermSuggester> logger) : IAiProvider
+public class GeminiTermSuggester(IConfiguration config, ILogger<GeminiTermSuggester> logger, AiConfigService? aiConfig = null) : IAiProvider
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
-    private const string Host = "generativelanguage.googleapis.com";
 
-    public string Model => config["Gemini:Model"] ?? "gemini-flash-lite-latest";
+    private string BaseUrl => (aiConfig?.GetCurrent().GeminiBaseUrl ?? config["Gemini:BaseUrl"] ?? AiConfigService.DefaultGeminiBaseUrl).TrimEnd('/');
+    private string Host => AiCall.HostOf(BaseUrl) ?? "generativelanguage.googleapis.com";
+    private string? ApiKey => aiConfig is not null ? aiConfig.GetCurrent().GeminiApiKey : config["Gemini:ApiKey"];
+
+    public string Model => aiConfig?.GetCurrent().GeminiModel ?? config["Gemini:Model"] ?? AiConfigService.DefaultGeminiModel;
     public string ProviderName => "gemini";
-    public bool IsConfigured => !string.IsNullOrWhiteSpace(config["Gemini:ApiKey"]);
-    private string Endpoint => $"https://{Host}/v1beta/models/{Model}:generateContent";
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(ApiKey);
+    private string Endpoint => $"{BaseUrl}/v1beta/models/{Model}:generateContent";
 
     /// <summary>Tiny generateContent request: checks key, model, and endpoint exactly as real use does.</summary>
     public async Task<AiProbeResult> ProbeAsync(CancellationToken ct = default)
     {
-        var key = config["Gemini:ApiKey"];
+        var key = ApiKey;
         if (string.IsNullOrWhiteSpace(key))
             return new(false, 0, new(ProviderName, Host, null, AiCall.NoKey, null, null, null));
 
@@ -43,7 +46,7 @@ public class GeminiTermSuggester(IConfiguration config, ILogger<GeminiTermSugges
 
     public async Task<AiChatResult> ChatJsonAsync(string system, string user, CancellationToken ct = default)
     {
-        var key = config["Gemini:ApiKey"];
+        var key = ApiKey;
         if (string.IsNullOrWhiteSpace(key))
         {
             logger.LogWarning("Gemini:ApiKey not configured — AI requests unavailable.");

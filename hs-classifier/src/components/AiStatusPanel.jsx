@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import Collapsible from './Collapsible'
-import { Bot, ChevronDown, ChevronLeft, ChevronRight, Info, PlugZap } from 'lucide-react'
+import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, Info, PlugZap, RotateCcw } from 'lucide-react'
 import {
-  checkAiConnection, clearTariffEstimateCache, getAiStatus, getAiUsage, getTariffEstimate, listAiRequests, setTariffEstimate,
+  checkAiConnection, clearTariffEstimateCache, getAiConfig, getAiStatus, getAiUsage,
+  getTariffEstimate, listAiRequests, resetAiConfig, saveAiConfig, setTariffEstimate,
 } from '../services/apiClient'
 
 // Tab "Status AI" (Admin Data Center): koneksi ke AI, ringkasan penggunaan, dan riwayat request.
@@ -39,12 +40,16 @@ export default function AiStatusPanel() {
   return (
     <>
       <div className="content-heading">
-        <div>
-          <h2>Status AI</h2>
-          <p>Koneksi ke penyedia AI, jumlah request, dan token. AI hanya menerjemahkan istilah barang; kode HS tetap dari database BTKI.</p>
+        <div className="content-heading-lead">
+          <span className="content-heading-icon" aria-hidden="true"><Bot size={19} /></span>
+          <div>
+            <h2>Status AI</h2>
+            <p>Koneksi ke penyedia AI, jumlah request, dan token. AI hanya menerjemahkan istilah barang; kode HS tetap dari database BTKI.</p>
+          </div>
         </div>
       </div>
-      <ConnectionCard onChecked={() => setReloadKey(k => k + 1)} />
+      <ConnectionCard key={reloadKey} onChecked={() => setReloadKey(k => k + 1)} />
+      <AiConfigCard onSaved={() => setReloadKey(k => k + 1)} />
       <TariffEstimateCard />
       <UsageSummary reloadKey={reloadKey} />
       <RequestHistory reloadKey={reloadKey} />
@@ -126,6 +131,141 @@ function ConnectionCard({ onChecked }) {
       {cacheNote && <p className="notice" role="status"><Info size={16} aria-hidden="true" /><span>{cacheNote}</span></p>}
       <p className="hint">Cek koneksi mengirim satu permintaan kecil ke AI (beberapa token) dan tercatat di riwayat sebagai "Cek koneksi".</p>
     </section>
+  )
+}
+
+// ─── Pengaturan Provider AI ───────────────────────────────────────────────────
+
+function AiConfigCard({ onSaved }) {
+  const [form, setForm] = useState({ provider: 'groq', baseUrl: '', model: '', apiKey: '' })
+  const [meta, setMeta] = useState({ loading: true, hasApiKey: false, apiKeyMasked: null, hasDbOverride: false })
+  const [showKey, setShowKey] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const [notice, setNotice] = useState(null)
+
+  const applyView = (v) => {
+    setForm({ provider: v.provider, baseUrl: v.baseUrl, model: v.model, apiKey: '' })
+    setMeta({ loading: false, hasApiKey: v.hasApiKey, apiKeyMasked: v.apiKeyMasked, hasDbOverride: v.hasDbOverride })
+  }
+
+  useEffect(() => {
+    let alive = true
+    getAiConfig().then(
+      v => alive && applyView(v),
+      e => alive && (setError(e.message), setMeta(m => ({ ...m, loading: false }))),
+    )
+    return () => { alive = false }
+  }, [])
+
+  const switchProvider = async (nextProvider) => {
+    setError(null); setNotice(null)
+    try {
+      const v = await getAiConfig(nextProvider)
+      applyView(v)
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
+  const submit = async (e) => {
+    e.preventDefault()
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      const v = await saveAiConfig({
+        provider: form.provider,
+        baseUrl: form.baseUrl.trim(),
+        model: form.model.trim(),
+        apiKey: form.apiKey.trim() || null,
+      })
+      applyView(v)
+      setShowKey(false)
+      setNotice('Pengaturan AI disimpan dan langsung aktif.')
+      onSaved()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const reset = async () => {
+    if (!confirm('Kembalikan pengaturan AI ke konfigurasi bawaan server (appsettings / user-secrets)?')) return
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      const v = await resetAiConfig()
+      applyView(v)
+      setShowKey(false)
+      setNotice('Pengaturan dikembalikan ke default server.')
+      onSaved()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Collapsible title="Pengaturan Provider AI">
+      {meta.hasDbOverride && <span className="badge info" style={{ alignSelf: 'flex-start' }}>Override aktif</span>}
+      {meta.loading ? <p className="hint">Memuat pengaturan…</p> : (
+        <form onSubmit={submit} className="ur-form">
+          <div className="form-grid">
+            <label className="field">
+              <span>Provider</span>
+              <div className="select-wrap">
+                <select value={form.provider} disabled={busy} onChange={e => switchProvider(e.target.value)}>
+                  <option value="groq">OpenAI-Compatible / Groq</option>
+                  <option value="azure">Azure OpenAI</option>
+                  <option value="gemini">Google Gemini</option>
+                </select>
+                <ChevronDown size={15} aria-hidden="true" />
+              </div>
+            </label>
+            <label className="field">
+              <span>{form.provider === 'azure' ? 'Deployment / Model' : 'Model'}</span>
+              <input type="text" required maxLength={200} disabled={busy} value={form.model}
+                placeholder={form.provider === 'azure' ? 'mis. gpt-5-mini' : 'mis. deepseek-v4.1-flash'}
+                onChange={e => setForm(f => ({ ...f, model: e.target.value }))} />
+            </label>
+            <label className="field">
+              <span>Home Base API (Base URL)</span>
+              <input type="url" required maxLength={300} disabled={busy} value={form.baseUrl}
+                placeholder={form.provider === 'azure' ? 'https://<resource>.openai.azure.com/openai/v1' : 'https://api.groq.com/openai/v1'}
+                onChange={e => setForm(f => ({ ...f, baseUrl: e.target.value }))} />
+            </label>
+            <label className="field">
+              <span>API Key {meta.hasApiKey ? `(${meta.apiKeyMasked})` : '(belum ada)'}</span>
+              <div className="ai-key-wrap">
+                <input type={showKey ? 'text' : 'password'} disabled={busy} value={form.apiKey}
+                  autoComplete="new-password"
+                  placeholder={meta.hasApiKey ? 'Kosongkan jika tidak ingin mengganti key' : 'Masukkan API key...'}
+                  onChange={e => setForm(f => ({ ...f, apiKey: e.target.value }))} />
+                <button type="button" className="outline-button" aria-label={showKey ? 'Sembunyikan key' : 'Tampilkan key'}
+                  onClick={() => setShowKey(s => !s)}>
+                  {showKey ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                </button>
+              </div>
+            </label>
+          </div>
+
+          {error && <p role="alert" className="notice danger"><span>{error}</span></p>}
+          {notice && <p role="status" className="notice success"><Check size={16} aria-hidden="true" /><span>{notice}</span></p>}
+
+          <div className="row-actions">
+            <button type="submit" className="primary-button" disabled={busy}>
+              {busy ? 'Menyimpan...' : 'Simpan Pengaturan'}
+            </button>
+            {meta.hasDbOverride && (
+              <button type="button" className="outline-button" disabled={busy} onClick={reset}>
+                <RotateCcw size={14} aria-hidden="true" /> Reset ke Default
+              </button>
+            )}
+          </div>
+          <p className="hint">API key disimpan terenkripsi di database dan tidak pernah ditampilkan ulang. Perubahan langsung berlaku tanpa restart server.</p>
+        </form>
+      )}
+    </Collapsible>
   )
 }
 
