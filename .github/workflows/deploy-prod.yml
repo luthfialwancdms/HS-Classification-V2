@@ -18,11 +18,15 @@ on:
 
 concurrency:
   group: production-iis-deploy
-  cancel-in-progress: false
+  cancel-in-progress: true
+
+env:
+  LEGACY_ROOT: 'C:\Production\HS-CODE'
+  PROD_ROOT: 'C:\Production\HS-CODE-V2'
 
 jobs:
   deploy:
-    name: Build & Deploy to Windows IIS
+    name: Build & Deploy to Windows IIS (HS-CODE-V2)
     runs-on: self-hosted
     defaults:
       run:
@@ -65,56 +69,81 @@ jobs:
           npm run build
           Pop-Location
 
-      # ─── 3. BACKUP PRODUCTION SAAT INI (Simpan 3 Terakhir) ──────────────────
-      - name: Backup Current Production Files
+      # ─── 3. BACKUP HS-CODE-V2 SAAT INI (Simpan 3 Terakhir) ──────────────────
+      - name: Backup Previous V2 Build (if exists)
         run: |
           $ErrorActionPreference = 'Stop'
+          $apiDir = "$env:PROD_ROOT\API"
+          $uiDir  = "$env:PROD_ROOT\UI"
+          if ((-not (Test-Path $apiDir)) -and (-not (Test-Path $uiDir))) {
+            Write-Host "Deploy perdana ke $env:PROD_ROOT (folder lama $env:LEGACY_ROOT tetap utuh sebagai cadangan utama)."
+            return
+          }
+
           $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
-          $backupRoot = "C:\Production\Backups"
+          $backupRoot = "$env:PROD_ROOT\Backups"
           $backupDir = Join-Path $backupRoot $timestamp
           New-Item -ItemType Directory -Force -Path "$backupDir\API", "$backupDir\UI" | Out-Null
 
-          if (Test-Path "C:\Production\HS-CODE\API") {
-            robocopy "C:\Production\HS-CODE\API" "$backupDir\API" /E /XD logs /NFL /NDL /NJH /NJS /NP | Out-Null
+          if (Test-Path $apiDir) {
+            robocopy $apiDir "$backupDir\API" /E /XD logs /NFL /NDL /NJH /NJS /NP | Out-Null
             if ($LASTEXITCODE -ge 8) { throw "Backup API gagal (exit code $LASTEXITCODE)" }
           }
-          if (Test-Path "C:\Production\HS-CODE\UI") {
-            robocopy "C:\Production\HS-CODE\UI" "$backupDir\UI" /E /NFL /NDL /NJH /NJS /NP | Out-Null
+          if (Test-Path $uiDir) {
+            robocopy $uiDir "$backupDir\UI" /E /NFL /NDL /NJH /NJS /NP | Out-Null
             if ($LASTEXITCODE -ge 8) { throw "Backup UI gagal (exit code $LASTEXITCODE)" }
           }
           $global:LASTEXITCODE = 0
 
-          # Hapus backup lama, sisakan 3 terbaru agar disk tidak penuh
           Get-ChildItem $backupRoot -Directory |
             Sort-Object CreationTime -Descending |
             Select-Object -Skip 3 |
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
-          Write-Host "Backup tersimpan di $backupDir"
+          Write-Host "Backup V2 tersimpan di $backupDir"
 
-      # ─── 4. DEPLOY BACKEND KE IIS (HS-CODE-API-PROD) ────────────────────────
-      - name: Deploy Backend API to IIS
+      # ─── 4. DEPLOY BACKEND KE C:\Production\HS-CODE-V2\API ──────────────────
+      - name: Deploy Backend API to IIS (HS-CODE-V2)
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.deploy_target == 'all' || inputs.deploy_target == 'api-only' }}
         run: |
           $ErrorActionPreference = 'Stop'
           Import-Module WebAdministration
 
-          $siteName = "HS-CODE-API-PROD"
-          $targetDir = "C:\Production\HS-CODE\API"
+          $siteName   = "HS-CODE-API-PROD"
+          $legacyDir  = "$env:LEGACY_ROOT\API"
+          $targetDir  = "$env:PROD_ROOT\API"
           $publishDir = "$env:RUNNER_TEMP\publish-api"
+          $appcmd     = "$env:windir\system32\inetsrv\appcmd.exe"
+
+          New-Item -ItemType Directory -Force -Path $targetDir, "$targetDir\logs" | Out-Null
+
+          # Bootstrap perdana: salin file konfigurasi Production dari folder lama (tanpa mengubah folder lama)
+          foreach ($cfg in @("appsettings.json", "appsettings.Production.json", "web.config")) {
+            if ((-not (Test-Path "$targetDir\$cfg")) -and (Test-Path "$legacyDir\$cfg")) {
+              Write-Host "Menyalin konfigurasi awal $cfg dari $legacyDir ke $targetDir..."
+              Copy-Item "$legacyDir\$cfg" "$targetDir\$cfg" -Force
+            }
+          }
+          if ((-not (Test-Path "$targetDir\data")) -and (Test-Path "$legacyDir\data")) {
+            Write-Host "Menyalin folder data awal dari $legacyDir ke $targetDir..."
+            robocopy "$legacyDir\data" "$targetDir\data" /E /NFL /NDL /NJH /NJS /NP | Out-Null
+            $global:LASTEXITCODE = 0
+          }
 
           $site = Get-Website -Name $siteName
           if (-not $site) { throw "IIS Website '$siteName' tidak ditemukan!" }
           $appPool = $site.applicationPool
 
           Write-Host "Stopping IIS AppPool '$appPool'..."
-          "Server sedang update, mohon tunggu beberapa detik..." | Set-Content -Path "$targetDir\app_offline.htm" -Encoding UTF8
+          if ($site.physicalPath -eq $targetDir) {
+            "Server sedang update, mohon tunggu beberapa detik..." | Set-Content -Path "$targetDir\app_offline.htm" -Encoding UTF8
+          }
           if ((Get-WebAppPoolState -Name $appPool).Value -ne 'Stopped') {
             Stop-WebAppPool -Name $appPool
           }
           Start-Sleep -Seconds 3
 
-          # Jangan timpa file konfigurasi milik server Production
+          # Pertahankan file konfigurasi Production di server
           $excludeFiles = @("app_offline.htm", "appsettings.Production.json", "appsettings.Development.json")
           if (Test-Path "$targetDir\appsettings.json") { $excludeFiles += "appsettings.json" }
           if (Test-Path "$targetDir\web.config")       { $excludeFiles += "web.config" }
@@ -126,25 +155,61 @@ jobs:
 
           Remove-Item "$targetDir\app_offline.htm" -Force -ErrorAction SilentlyContinue
 
+          # Pastikan IIS punya izin baca folder API & izin tulis ke folder logs
+          icacls $targetDir /grant "IIS_IUSRS:(OI)(CI)RX" "IUSR:(OI)(CI)RX" /Q | Out-Null
+          icacls "$targetDir\logs" /grant "IIS AppPool\${appPool}:(OI)(CI)M" /T /Q | Out-Null
+          $global:LASTEXITCODE = 0
+
+          # Arahkan IIS Website ke folder baru C:\Production\HS-CODE-V2\API
+          if ($site.physicalPath -ne $targetDir) {
+            Write-Host "Mengarahkan IIS '$siteName' dari '$($site.physicalPath)' ke '$targetDir'..."
+            & $appcmd set vdir "$siteName/" /physicalPath:"$targetDir"
+            if ($LASTEXITCODE -ne 0) { throw "Gagal mengubah physicalPath IIS untuk $siteName" }
+          }
+
           Write-Host "Starting IIS AppPool '$appPool' and Website '$siteName'..."
           Start-WebAppPool -Name $appPool
           Start-Website -Name $siteName
-          Write-Host "Backend API berhasil di-deploy!"
+          Write-Host "Backend API berhasil di-deploy ke $targetDir!"
 
-      # ─── 5. DEPLOY FRONTEND KE IIS (HS-CODE-UI-PROD) ────────────────────────
-      - name: Deploy Frontend UI to IIS
+      # ─── 5. DEPLOY FRONTEND KE C:\Production\HS-CODE-V2\UI ──────────────────
+      - name: Deploy Frontend UI to IIS (HS-CODE-V2)
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.deploy_target == 'all' || inputs.deploy_target == 'ui-only' }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $targetDir = "C:\Production\HS-CODE\UI"
-          $distDir = "hs-classifier\dist"
+          Import-Module WebAdministration
 
-          # Jangan timpa web.config IIS (URL Rewrite SPA)
+          $siteName  = "HS-CODE-UI-PROD"
+          $legacyDir = "$env:LEGACY_ROOT\UI"
+          $targetDir = "$env:PROD_ROOT\UI"
+          $distDir   = "hs-classifier\dist"
+          $appcmd    = "$env:windir\system32\inetsrv\appcmd.exe"
+
+          New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+
+          # Bootstrap perdana: salin web.config (URL Rewrite SPA) dari folder lama jika belum ada
+          if ((-not (Test-Path "$targetDir\web.config")) -and (Test-Path "$legacyDir\web.config")) {
+            Write-Host "Menyalin web.config awal dari $legacyDir ke $targetDir..."
+            Copy-Item "$legacyDir\web.config" "$targetDir\web.config" -Force
+          }
+
+          # Jangan timpa web.config IIS
           $excludeFiles = @("web.config")
 
           Write-Host "Syncing UI dist files to $targetDir..."
           robocopy $distDir $targetDir /MIR /XF $excludeFiles /NFL /NDL /NJH /NJS /NP
           if ($LASTEXITCODE -ge 8) { throw "Robocopy UI gagal dengan exit code $LASTEXITCODE" }
+          icacls $targetDir /grant "IIS_IUSRS:(OI)(CI)RX" "IUSR:(OI)(CI)RX" /Q | Out-Null
           $global:LASTEXITCODE = 0
 
-          Write-Host "Frontend UI berhasil di-deploy!"
+          $site = Get-Website -Name $siteName
+          if (-not $site) { throw "IIS Website '$siteName' tidak ditemukan!" }
+
+          if ($site.physicalPath -ne $targetDir) {
+            Write-Host "Mengarahkan IIS '$siteName' dari '$($site.physicalPath)' ke '$targetDir'..."
+            & $appcmd set vdir "$siteName/" /physicalPath:"$targetDir"
+            if ($LASTEXITCODE -ne 0) { throw "Gagal mengubah physicalPath IIS untuk $siteName" }
+          }
+
+          Start-Website -Name $siteName
+          Write-Host "Frontend UI berhasil di-deploy ke $targetDir!"
