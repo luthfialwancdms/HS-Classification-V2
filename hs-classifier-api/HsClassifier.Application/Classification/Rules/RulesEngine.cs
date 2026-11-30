@@ -1,4 +1,4 @@
-﻿using HsClassifier.Domain.Classification;
+using HsClassifier.Domain.Classification;
 
 namespace HsClassifier.Application.Classification.Rules;
 
@@ -7,9 +7,11 @@ namespace HsClassifier.Application.Classification.Rules;
 /// INVARIANT: Final code always from DB (enforced by Validator downstream).
 /// ponytail: sequential decision tree, short-circuits at earliest conclusive rule.
 /// </summary>
-public class RulesEngine
+public class RulesEngine(EssentialCharacterOptions? essentialCharacter = null)
 {
     public const string FallbackRule = "KUM_HS_1_NO_MATCH";
+
+    private readonly EssentialCharacterOptions _essential = essentialCharacter ?? EssentialCharacterOptions.Default;
 
     // ─── Main Entry Point ──────────────────────────────────────────────────────
 
@@ -21,7 +23,10 @@ public class RulesEngine
         var (retained, eliminated) = ApplyKumHs1(facts, candidates, result.ReasoningChain);
         result.EliminatedCandidates.AddRange(eliminated);
         if (result.ReasoningChain.Any(s => s.Rule == FallbackRule))
+        {
             result.Status = ResultStatus.NeedExpertReview;
+            AddMostAkinEvidence(facts, candidates, result.ReasoningChain);
+        }
 
         if (retained.Count == 0)
         {
@@ -48,26 +53,13 @@ public class RulesEngine
         if (retained.Count == 1) return ApplyKumHs6(facts, retained[0], result);
         if (retained.Count == 0) { result.Status = ResultStatus.NeedExpertReview; return result; }
 
-        // Tasks 10.1-10.3: KUM HS 3
-        var selected = ApplyKumHs3(facts, retained, result.ReasoningChain);
-        if (selected is not null) return ApplyKumHs6(facts, selected, result);
-
-        // Task 11.1: KUM HS 4 — most akin (rare, flag for expert)
-        var akin = retained.FirstOrDefault();
-        if (akin is not null)
-        {
-            result.ReasoningChain.Add(new ReasoningStep
-            {
-                Rule = "KUM_HS_4", CandidateCode = akin.Code,
-                Decision = CandidateDecision.Retained,
-                Reason = "KUM HS 4 applied — most akin heading selected. Expert review recommended.",
-            });
-            result.Status = ResultStatus.NeedExpertReview;
-            return ApplyKumHs6(facts, akin, result);
-        }
-
-        result.Status = ResultStatus.NeedExpertReview;
-        return result;
+        // Tasks 10.1-10.3: KUM HS 3. 3(c) always picks one heading, so the only way out without one is 3(b)
+        // waiting for the user's answers (status and questions are already on the result).
+        var selected = ApplyKumHs3(facts, retained, result);
+        // ponytail: KUM HS 4 is not a step here. Every tie ends in 3(c); the case KUM HS 4 exists for (no
+        // heading fits) is the NO_MATCH fallback above, which now records the most akin headings as evidence
+        // (AddMostAkinEvidence) and still goes to an expert.
+        return selected is null ? result : ApplyKumHs6(facts, selected, result);
     }
 
     // ─── KUM HS 1 ─────────────────────────────────────────────────────────────
@@ -84,31 +76,32 @@ public class RulesEngine
         foreach (var c in candidates)
         {
 
-            // Check EN EXCLUSION paragraphs (either name excluded counts)
-            bool Mentions(string text) => names.Any(n => ContainsKeyword(text, n));
-            var excluded = c.EnParagraphs.Any(p => p.StartsWith("[Exclusion]", StringComparison.OrdinalIgnoreCase)
-                && Mentions(p));
+            // Legal notes and EN: an exclusion counts only when a clause names the goods as the excluded item and
+            // sends them to a heading/chapter that does not cover this candidate (NoteExclusions)
+            var hit = c.ExclusionNotes
+                .Select(n => (Note: n, Clause: NoteExclusions.Find(names, n, c)))
+                .FirstOrDefault(x => x.Clause is not null);
 
-            // Check Chapter Notes EXCLUSION
-            var noteExcluded = c.ChapterNotesText.Any(n => n.StartsWith("[Exclusion]", StringComparison.OrdinalIgnoreCase)
-                && Mentions(n));
-
-            if (excluded || noteExcluded)
+            if (hit.Clause is not null)
             {
                 eliminated.Add(c);
                 chain.Add(new ReasoningStep
                 {
                     Rule = "KUM_HS_1", CandidateCode = c.Code,
                     Decision = CandidateDecision.Eliminated,
-                    Reason = $"Excluded by {'E' + (excluded ? "N" : "chapter note")}",
-                    SourceIds = [c.SourceId ?? c.Code]
+                    Reason = $"Dikecualikan oleh {hit.Note.Origin}: \"{hit.Clause}\"",
+                    SourceIds = [hit.Note.SourceId]
                 });
                 continue;
             }
 
             // GRI 1: retain only if the heading's own terms cover the facts
             var score = HeadingScore(facts, c);
-            if (score > 0 || c.EnParagraphs.Any(p => p.StartsWith("[Inclusion]", StringComparison.OrdinalIgnoreCase)))
+            // An EN "includes ..." paragraph keeps the heading only when it names the goods (whole word); most headings have
+            // such a paragraph, so keeping on its mere existence let unrelated headings through
+            if (score > 0 || names.Any(n => n.Length >= 3 && c.EnInclusions.Any(t =>
+                    System.Text.RegularExpressions.Regex.IsMatch(t, $@"\b{System.Text.RegularExpressions.Regex.Escape(n)}\b",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase))))
             {
                 retained.Add(c);
                 chain.Add(new ReasoningStep
@@ -162,11 +155,18 @@ public class RulesEngine
         if (mixture.Contains("mixture", StringComparison.OrdinalIgnoreCase)
             || mixture.Contains("campuran", StringComparison.OrdinalIgnoreCase))
         {
+            // 2(b) extends a heading's reference to a material to mixtures of it: record which candidates
+            // name the goods' material. Nothing is eliminated here; several candidates go on to KUM HS 3.
+            var materialTerms = Terms(facts.GetValue("material"));
+            var naming = candidates.Where(c => Terms(WithoutExclusions(c.Description.Split(" / ")[0])).Overlaps(materialTerms))
+                .Select(c => c.Code).ToList();
             chain.Add(new ReasoningStep
             {
                 Rule = "KUM_HS_2B",
                 Decision = CandidateDecision.Unresolved,
-                Reason = "Material mixture detected — multiple headings possible. Proceeding to KUM HS 3.",
+                Reason = "Material mixture detected — multiple headings possible. Proceeding to KUM HS 3." +
+                         (naming.Count > 0 ? $" Pos yang uraiannya menyebut bahan barang: {string.Join(", ", naming)}." : ""),
+                SourceIds = candidates.Select(c => c.SourceId ?? c.Code).ToList(),
             });
         }
 
@@ -175,13 +175,41 @@ public class RulesEngine
 
     // ─── KUM HS 3 ─────────────────────────────────────────────────────────────
 
+    /// <returns>The chosen heading, or null when 3(b) needs the user's answers first (result already holds the questions).</returns>
     private CandidateHeading? ApplyKumHs3(
-        FactSet facts, List<CandidateHeading> candidates, List<ReasoningStep> chain)
+        FactSet facts, List<CandidateHeading> candidates, ClassificationResult result)
     {
+        var chain = result.ReasoningChain;
+        // Headings that differ by having a motor (8711 vs 8712) are told apart by the goods, not by text overlap. When neither
+        // "Cara kerja" nor the names say whether the goods have a motor, ask that one plain question first.
+        if (MotorHint(facts).Length == 0 && DifferByMotor(candidates))
+        {
+            result.Status = ResultStatus.NeedClarification;
+            result.MissingFacts.Add("power_source");
+            result.PendingQuestions.Add(new ClassificationQuestion
+            {
+                FactType = "power_source", InformationGain = 1.0,
+                QuestionText = "Apakah barang ini digerakkan oleh motor atau mesin?",
+                Choices =
+                [
+                    new("Manual / Tanpa tenaga", "Tidak, digerakkan tenaga manusia (dikayuh, didorong, ditarik)"),
+                    new("Elektrik / Motor listrik", "Ya, dengan motor listrik"),
+                    new("Bensin / Diesel (motor bakar)", "Ya, dengan mesin bensin atau diesel"),
+                ],
+                Impact = new CandidateImpact { CandidatesAffected = candidates.Count, RetainedCodes = candidates.Select(c => c.Code).ToList() },
+            });
+            chain.Add(new ReasoningStep
+            {
+                Rule = "KUM_HS_3A_MOTOR", Decision = CandidateDecision.Unresolved,
+                Reason = $"Pos {string.Join(", ", candidates.Select(c => c.Code))} berbeda pada ada atau tidaknya motor, dan cara kerja barang belum diketahui. Menanyakan pengguna.",
+                SourceIds = candidates.Select(c => c.SourceId ?? c.Code).ToList(),
+            });
+            return null;
+        }
         // Task 10.1: 3(a) — the heading whose description covers the most facts is the most specific;
         // structural specificity (residual "other", parts) only breaks ties. Without this, 3(c) ended up
         // choosing between weak matches purely by number (Req 13.3: no padding with weak candidates).
-        var scores = candidates.Select(c => (c, Score: Math.Round(HeadingScore(facts, c), 3) * 10 + 2.0 * Focus(facts, c) + SpecificityScore(c))).ToList();
+        var scores = candidates.Select(c => (c, Score: Math.Round(HeadingScore(facts, c), 3) * 10 + 2.0 * Focus(facts, c) + SpecificityScore(c) + MotorFit(facts, c) + (c.AiEndorsed ? AiEndorsementBonus : 0))).ToList();
         var maxScore = scores.Max(x => x.Score);
         var mostSpecific = scores.Where(x => x.Score == maxScore).ToList();
 
@@ -198,24 +226,28 @@ public class RulesEngine
             return winner;
         }
 
-        // Task 10.2: 3(b) — essential character (simplified weight-based)
-        var partFact = facts.GetValue("part_accessory") ?? "";
-        var materialFact = facts.GetValue("material") ?? "";
-
-        foreach (var (c, _) in mostSpecific)
+        // Task 10.2: 3(b) — essential character, only for mixtures and retail sets (master prompt trigger).
+        // Any other tie goes straight to 3(c).
+        if (EssentialCharacter.IsComposite(facts))
         {
-            var desc = c.Description.ToLowerInvariant();
-            if (!string.IsNullOrWhiteSpace(materialFact) && desc.Contains(materialFact.ToLowerInvariant()))
+            var tied = mostSpecific.Select(x => x.c).ToList();
+            var ec = EssentialCharacter.Evaluate(facts, tied, _essential, c => $"{c.Code} — {Clean(c.Description)}");
+            if (ec.Questions.Count > 0)
             {
+                result.Status = ResultStatus.NeedClarification;
+                result.PendingQuestions.AddRange(ec.Questions);
+                result.MissingFacts.AddRange(ec.Questions.Select(q => q.FactType));
                 chain.Add(new ReasoningStep
                 {
-                    Rule = "KUM_HS_3B", CandidateCode = c.Code,
-                    Decision = CandidateDecision.Retained,
-                    Reason = $"Essential character: material '{materialFact}' matches heading description.",
-                    SourceIds = [c.SourceId ?? c.Code]
+                    Rule = "KUM_HS_3B", Decision = CandidateDecision.Unresolved,
+                    Reason = $"Pos {string.Join(", ", tied.Select(t => t.Code))} sama spesifik (KUM HS 3(a)). Karakter pokok (3(b)) butuh " +
+                             $"penilaian pengguna untuk faktor: {string.Join(", ", ec.Questions.Select(q => q.FactType))}.",
+                    SourceIds = tied.Select(t => t.SourceId ?? t.Code).ToList(),
                 });
-                return c;
+                return null;
             }
+            chain.Add(ec.Step!);
+            if (ec.Winner is not null) return ec.Winner;
         }
 
         // Task 10.3: 3(c) — last in numerical order
@@ -407,13 +439,32 @@ public class RulesEngine
         var prefixes = pool.Select(c => c[..level]).Distinct().ToList();
         string BranchLabel(string prefix)
         {
-            // Own text only if it actually distinguishes: source data sometimes repeats the heading
-            // text on every 6-digit row (8517.13 and 8517.14 looked identical)
-            if (level < 10 && h.ParentDescriptions.TryGetValue(prefix, out var own)
-                && prefixes.Count(p => h.ParentDescriptions.GetValueOrDefault(p) == own) == 1)
-                return Clean(own);
             var lines = pool.Where(c => c.StartsWith(prefix)).ToList();
             if (lines.Count == 1) return Label(h, lines[0]);
+
+            // At 5-digit level (6 chars, e.g. 8703.8), prefer the 6-digit subheading text (7 chars, e.g. 8703.80)
+            // when it exists and is not bare "Lain-lain", because 5-digit rows in BTKI are often synthetic groupings.
+            if (level == 6)
+            {
+                var sixes = lines.Select(c => c[..7]).Distinct()
+                    .Select(s => Clean(h.ParentDescriptions.GetValueOrDefault(s)))
+                    .Where(t => !string.IsNullOrEmpty(t) && !t.Equals("Lain-lain", StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (sixes.Count == 1) return sixes[0];
+                if (sixes.Count > 1)
+                {
+                    var joinedSixes = string.Join("; ", sixes);
+                    return joinedSixes.Length > 180 ? joinedSixes[..180] + "…" : joinedSixes;
+                }
+            }
+
+            // Own text only if it actually distinguishes (never show bare "Lain-lain" when child lines explain the branch)
+            if (level < 10 && h.ParentDescriptions.TryGetValue(prefix, out var own)
+                && !Clean(own).Equals("Lain-lain", StringComparison.OrdinalIgnoreCase)
+                && prefixes.Count(p => string.Equals(Clean(h.ParentDescriptions.GetValueOrDefault(p)), Clean(own), StringComparison.OrdinalIgnoreCase)) == 1)
+                return Clean(own);
+
             // No text for this branch in the data: describe it by its tariff lines
             var specific = lines.Select(c => Label(h, c)).Where(l => !l.StartsWith("Lain-lain", StringComparison.OrdinalIgnoreCase)).Distinct();
             var joined = string.Join("; ", specific);
@@ -462,7 +513,103 @@ public class RulesEngine
         return result;
     }
 
+    // ─── KUM HS 4 evidence ────────────────────────────────────────────────────
+
+    // Attributes the master prompt names for "most akin" (material, form, function, operating principle, use,
+    // technical characteristics, commercial identity) and the fact that carries each.
+    private static readonly (string Label, string[] Facts)[] AkinAttributes =
+    [
+        ("material", ["material"]), ("bentuk", ["form"]), ("fungsi", ["primary_function"]),
+        ("prinsip kerja", ["operating_principle"]), ("penggunaan", ["primary_use"]),
+        ("karakteristik teknis", ["dimensions", "power_rating", "capacity", "voltage"]),
+        ("identitas komersial", ["generic_name", "commercial_name"]),
+    ];
+
+    /// <summary>
+    /// No heading fits the goods (KUM HS 1 found nothing), which is where KUM HS 4 applies. The engine does not
+    /// decide "most akin" itself; it records up to three headings sharing the most attributes with the goods so
+    /// the expert sees the comparison. Recorded as KUM_HS_4_COMPARE, not KUM_HS_4, so it is not counted as GRI 4 applied.
+    /// </summary>
+    private static void AddMostAkinEvidence(FactSet facts, List<CandidateHeading> candidates, List<ReasoningStep> chain)
+    {
+        var ranked = candidates.Select(c =>
+            {
+                var text = Terms(WithoutExclusions($"{c.Description} {string.Join(' ', c.ChildDescriptions.Values)}"));
+                var shared = AkinAttributes
+                    .Where(a => a.Facts.Any(f => Terms(facts.GetValue(f)).Overlaps(text))).Select(a => a.Label).ToList();
+                return (c, shared);
+            })
+            .Where(x => x.shared.Count > 0)
+            .OrderByDescending(x => x.shared.Count).ThenBy(x => x.c.Code)
+            .Take(3).ToList();
+        if (ranked.Count == 0) return;
+
+        chain.Add(new ReasoningStep
+        {
+            Rule = "KUM_HS_4_COMPARE", CandidateCode = ranked[0].c.Code, Decision = CandidateDecision.Unresolved,
+            Reason = "Tidak ada pos yang cocok menurut KUM HS 1. Pos yang paling mirip dengan barang, untuk dinilai ahli (KUM HS 4): " +
+                     string.Join("; ", ranked.Select(x => $"{x.c.Code} (kesamaan: {string.Join(", ", x.shared)})")) + ".",
+            SourceIds = ranked.Select(x => x.c.SourceId ?? x.c.Code).ToList(),
+        });
+    }
+
     // ─── Helpers ───────────────────────────────────────────────────────────────
+
+    // Worth about one tenth of heading-text overlap: enough to settle a near tie, never to overrule a clearly better match
+    private const double AiEndorsementBonus = 1.0;
+
+    private static readonly System.Text.RegularExpressions.Regex Unmotorized = new(
+        @"\b(tidak bermotor|bukan bermotor|tanpa motor)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    private static readonly System.Text.RegularExpressions.Regex Motorized = new(
+        @"\b(bermotor|dengan motor|dilengkapi (dengan )?motor|motor bantu)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    private static readonly System.Text.RegularExpressions.Regex PoweredAnswer = new(
+        @"motor|elektrik|listrik|bensin|diesel", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    private static readonly System.Text.RegularExpressions.Regex ManualWords = new(
+        @"\b(kayuh|dikayuh|gowes|pedal|fixie|fixed[- ]?gear|manual|tanpa (tenaga|motor|mesin)|tidak bermotor|non[- ]?motor)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    private static readonly System.Text.RegularExpressions.Regex PoweredWords = new(
+        @"\b(listrik|elektrik|electric|bensin|diesel|mesin|bermotor|motor)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// Whether the goods have a motor. The "Cara kerja" answer (power_source) wins; without it the names and the free-text
+    /// answers are read ("Sepeda Fixie", "Sepeda Kayuh", "Sepeda listrik"). Empty when the text says nothing or both ways.
+    /// </summary>
+    public static string MotorHint(FactSet facts)
+    {
+        var given = facts.GetValue("power_source");
+        if (!string.IsNullOrWhiteSpace(given)) return given;
+        var text = string.Join(' ', new[] { "generic_name", "commercial_name", "capacity", "form", "primary_use", "supporting_documents" }
+            .Select(facts.GetValue).Where(v => !string.IsNullOrWhiteSpace(v)));
+        var manual = ManualWords.IsMatch(text);
+        var powered = PoweredWords.IsMatch(ManualWords.Replace(text, " "));
+        return manual == powered ? "" : manual ? "Manual / Tanpa tenaga" : "Elektrik / Motor listrik";
+    }
+
+    /// <summary>True when the candidates include both a "tidak bermotor" heading and a "dengan motor" one.</summary>
+    private static bool DifferByMotor(IEnumerable<CandidateHeading> candidates)
+    {
+        var texts = candidates.Select(c => c.Description.Split(" / ")[0]).ToList();
+        return texts.Any(t => Unmotorized.IsMatch(t)) && texts.Any(t => Motorized.IsMatch(Unmotorized.Replace(t, " ")));
+    }
+    /// <summary>
+    /// A preference (not a rule) between headings that differ by having a motor, from the "Cara kerja" answer:
+    /// manual goods favour "tidak bermotor" headings and avoid "dengan motor" ones, powered goods the other way round.
+    /// Zero when the answer is missing or mixed, or the heading says nothing about motors.
+    /// </summary>
+    public static double MotorFit(FactSet facts, CandidateHeading c)
+    {
+        var power = MotorHint(facts);
+        var manual = power.Contains("manual", StringComparison.OrdinalIgnoreCase) || power.Contains("tanpa tenaga", StringComparison.OrdinalIgnoreCase);
+        var powered = PoweredAnswer.IsMatch(power);
+        if (manual == powered) return 0;                       // missing, or both chosen
+
+        var text = c.Description.Split(" / ")[0];
+        var without = Unmotorized.IsMatch(text);
+        var with = Motorized.IsMatch(Unmotorized.Replace(text, " "));
+        if (manual) return without ? 3 : with ? -3 : 0;
+        return without ? -3 : 0;
+    }
 
     private static double SpecificityScore(CandidateHeading c)
     {
@@ -509,10 +656,6 @@ public class RulesEngine
         var own = Terms(WithoutExclusions(c.Description.Split(" / ")[0]));
         return own.Count == 0 ? 0 : (double)own.Count(name.Contains) / own.Count;
     }
-
-    private static bool ContainsKeyword(string text, string keyword)
-        => !string.IsNullOrWhiteSpace(keyword)
-        && text.Contains(keyword, StringComparison.OrdinalIgnoreCase);
 
     private static readonly HashSet<string> StopWords =
     [

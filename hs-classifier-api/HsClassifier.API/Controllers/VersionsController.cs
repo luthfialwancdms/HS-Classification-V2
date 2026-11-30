@@ -4,6 +4,7 @@ using HsClassifier.Application.Services;
 using HsClassifier.Domain.Entities;
 using HsClassifier.Domain.Enums;
 using HsClassifier.Infrastructure.Persistence;
+using HsClassifier.Infrastructure.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -95,6 +96,40 @@ public class VersionsController(IVersionManager versionManager, HsClassifierDbCo
         return Ok(new { id, message = "Versi dibuat." });
     }
 
+    /// <summary>
+    /// Salin versi ini (baris tarif, tarif, catatan, EN) menjadi draft baru berstatus Indexed dan tidak aktif.
+    /// EN dan Catatan dimuat ke draft itu, dibandingkan dengan versi aktif, lalu diaktifkan oleh Admin.
+    /// </summary>
+    [HttpPost("{id:guid}/clone")]
+    public async Task<IActionResult> Clone(Guid id, [FromBody] CloneVersionRequest? req, [FromServices] VersionCloneService cloner)
+    {
+        var by = User.FindFirstValue(ClaimTypes.Email) ?? "admin";
+        var (clone, error) = await cloner.CloneAsync(id, req?.Name, by);
+        return clone is null ? BadRequest(new { message = error })
+            : Ok(new { id = clone.Id, name = clone.Name, message = "Draft dibuat. Muat EN dan Catatan ke draft ini." });
+    }
+
+    /// <summary>
+    /// Classify the same cases on the active version and on this draft and list where the answers differ. Saves nothing,
+    /// uses no quota and does not call the AI. Without <c>cases</c> the built-in list (the regression cases) is used.
+    /// </summary>
+    [HttpPost("{id:guid}/shadow-run")]
+    public async Task<IActionResult> ShadowRun(Guid id, [FromBody] ShadowRunRequest? req, [FromServices] ShadowRunService shadow, CancellationToken ct)
+    {
+        var cases = req?.Cases is { Count: > 0 } c
+            ? c.Select((x, i) => new ShadowCase(string.IsNullOrWhiteSpace(x.Name) ? $"Kasus {i + 1}" : x.Name.Trim(), x.Facts ?? [])).ToList()
+            : ShadowCases.Default.ToList();
+        if (cases.Count > 200) return BadRequest(new { message = "Maksimal 200 kasus per shadow run." });
+        var (report, error) = await shadow.RunAsync(id, cases, ct);
+        return report is null ? BadRequest(new { message = error }) : Ok(new
+        {
+            active = new { id = report.ActiveId, name = report.ActiveName },
+            draft = new { id = report.DraftId, name = report.DraftName },
+            total = report.Rows.Count, changed = report.Changed,
+            rows = report.Rows.Select(r => new { r.Name, r.Changed, active = r.Active, draft = r.Draft }),
+        });
+    }
+
     [HttpGet("active")]
     public async Task<IActionResult> GetActive([FromQuery] DateTime? date)
     {
@@ -146,5 +181,8 @@ public class VersionsController(IVersionManager versionManager, HsClassifierDbCo
 }
 
 public record TransitionRequest(string NewState);
+public record CloneVersionRequest(string? Name);
+public record ShadowRunCase(string? Name, Dictionary<string, string?>? Facts);
+public record ShadowRunRequest(List<ShadowRunCase>? Cases);
 public record CreateVersionRequest(string Name, string? BtkiEdition, string? RegulationNumber,
     DateTime EffectiveFrom, DateTime? EffectiveTo);

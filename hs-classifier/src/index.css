@@ -1,1 +1,416 @@
+/* Font dibundel lewat @fontsource (menggantikan @import Google Fonts di acuan v0). */
+@import "@fontsource/lexend/latin-400.css";
+@import "@fontsource/lexend/latin-500.css";
+@import "@fontsource/lexend/latin-600.css";
+@import "@fontsource/lexend/latin-700.css";
+@import "@fontsource/lexend/latin-800.css";
+
 @import "tailwindcss";
+
+/* Design system hasil ekstraksi dari referensi v0 — lihat docs/DESIGN.md */
+@import "./styles/design-system.css";
+
+/* Skala tampilan global 125% agar mudah dibaca */
+html {
+  zoom: 1.25;
+}
+@media (min-width: 1201px) {
+  .app-shell,
+  .login-page,
+  .login-visual {
+    min-height: 80vh;
+  }
+  .body-shell {
+    min-height: calc(80vh - 68px);
+  }
+}
+@media (max-width: 1200px) {
+  html { zoom: 1.15; }
+}
+@media (max-width: 900px) {
+  html { zoom: 1.06; }
+}
+
+/* Admin Data Center: tata letak simetris & logo header untuk semua submenu */
+.admin-layout {
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 18px;
+}
+.admin-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+}
+.admin-nav button {
+  padding: 10px 12px;
+  gap: 10px;
+  font-size: 13px;
+  transition: background-color .15s ease, color .15s ease;
+}
+.admin-content {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.admin-content > .primary-button,
+.admin-content > .outline-button,
+.admin-content > .danger-button {
+  align-self: flex-start;
+}
+.content-heading {
+  margin-bottom: 2px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.content-heading + .result-section {
+  border-top: 0;
+  padding-top: 0;
+}
+.content-heading-lead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.content-heading-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--blue-bg);
+  color: var(--primary);
+}
+.content-heading h2 {
+  margin: 0 0 3px;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+.content-heading p {
+  margin: 0;
+  line-height: 1.45;
+}
+.admin-content .data-table th,
+.admin-content .data-table td {
+  padding: 10px 12px 10px 0;
+  vertical-align: middle;
+}
+.admin-content .row-actions {
+  gap: 8px;
+}
+.admin-content .form-grid {
+  gap: 14px;
+}
+.ai-key-wrap {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.ai-key-wrap input {
+  flex: 1;
+  min-width: 0;
+}
+.ai-key-wrap .outline-button {
+  flex: none;
+  padding: 9px 10px;
+}
+@media (max-width: 1050px) {
+  .admin-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-nav {
+    flex-direction: row;
+    gap: 6px;
+  }
+}
+
+/* User & Role admin panel */
+.admin-stack {
+  display: grid;
+  gap: 20px;
+  animation: urSlideIn .22s cubic-bezier(.16, 1, .3, 1);
+}
+.ur-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.ur-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.ur-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--navy);
+}
+.ur-title h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+.ur-title svg {
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.ur-filter-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.ur-filter-bar .field {
+  margin-bottom: 0;
+  min-width: 0;
+}
+.ur-filter-bar .search,
+.ur-filter-bar select {
+  height: 40px;
+  border: 1px solid #dfe4ea;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 13px;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.ur-filter-bar .search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+}
+.ur-filter-bar .search input,
+.ur-filter-bar .search input:focus {
+  border: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  box-shadow: none;
+  font-size: 13px;
+}
+.ur-filter-bar select {
+  width: 100%;
+  padding: 0 34px 0 12px;
+}
+.ur-filter-bar .select-wrap svg {
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+}
+@media (max-width: 780px) {
+  .ur-filter-bar {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ur-filter-bar .field:first-child {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 520px) {
+  .ur-filter-bar {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ur-table th,
+.ur-table td {
+  vertical-align: middle;
+}
+.ur-table tbody tr {
+  transition: background-color .15s ease;
+}
+.ur-table tbody tr:hover {
+  background-color: #f8fafc;
+}
+.ur-col-num {
+  text-align: center;
+  width: 110px;
+}
+.ur-col-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+.ur-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.ur-desc {
+  max-width: 340px;
+}
+.ur-empty {
+  text-align: center;
+  color: var(--muted);
+  padding: 20px 12px;
+}
+
+.ur-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.ur-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ur-form .field {
+  margin-bottom: 0;
+}
+.ur-form input,
+.ur-form select,
+.ur-form textarea {
+  width: 100%;
+  border: 1px solid #dfe4ea;
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 13px;
+  background: #fff;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.ur-form select {
+  padding-right: 34px;
+}
+.ur-form .select-wrap svg {
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+}
+.ur-form textarea {
+  resize: vertical;
+  min-height: 76px;
+  font-family: inherit;
+}
+.ur-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Smooth animations untuk modal & kontrol */
+.modal-overlay:not([hidden]) {
+  animation: modalFadeIn .18s ease-out;
+}
+.modal-overlay:not([hidden]) .modal {
+  animation: modalPopIn .22s cubic-bezier(.16, 1, .3, 1);
+}
+.primary-button,
+.outline-button,
+.danger-button {
+  transition: background-color .15s ease, border-color .15s ease, transform .12s ease, box-shadow .15s ease;
+}
+.primary-button:active:not(:disabled),
+.outline-button:active:not(:disabled),
+.danger-button:active:not(:disabled) {
+  transform: scale(.98);
+}
+
+@keyframes modalFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes modalPopIn {
+  from { opacity: 0; transform: translateY(8px) scale(.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes urSlideIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-stack,
+  .modal-overlay:not([hidden]),
+  .modal-overlay:not([hidden]) .modal,
+  .toast {
+    animation: none;
+  }
+}
+
+/* Standard popup toast notification */
+.toast-stack {
+  position: fixed;
+  top: 82px;
+  right: 20px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+@media (max-width: 720px) {
+  .toast-stack {
+    top: 72px;
+    right: 16px;
+  }
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--foreground);
+  box-shadow: 0 12px 30px rgba(15, 28, 45, .14);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  animation: toastSlideIn .22s cubic-bezier(.16, 1, .3, 1);
+}
+.toast.danger {
+  border-color: #f3c6c6;
+  background: #fff8f8;
+  color: var(--red);
+}
+.toast.success {
+  border-color: #bfe3d1;
+  background: #f5fbf8;
+  color: var(--green);
+}
+.toast svg:first-child {
+  flex: none;
+  margin-top: 2px;
+}
+.toast span {
+  flex: 1;
+  min-width: 0;
+}
+.toast-close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  opacity: .7;
+  cursor: pointer;
+}
+.toast-close:hover {
+  opacity: 1;
+  background: rgba(0, 0, 0, .06);
+}
+@keyframes toastSlideIn {
+  from { opacity: 0; transform: translateY(-8px) scale(.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}

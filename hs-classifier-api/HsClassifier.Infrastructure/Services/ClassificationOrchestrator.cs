@@ -1,10 +1,11 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using HsClassifier.Application.Classification;
 using HsClassifier.Application.Classification.Rules;
 using HsClassifier.Domain.Classification;
 using HsClassifier.Domain.Entities;
 using HsClassifier.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using DomainConf = HsClassifier.Domain.Classification.ConfidenceLevel;
 using EntityConf = HsClassifier.Domain.Enums.ConfidenceLevel;
 using EntityStatus = HsClassifier.Domain.Enums.CaseStatus;
@@ -22,11 +23,29 @@ public class ClassificationOrchestrator(
     CandidateGeneratorService candidateGenerator,
     ClassificationValidator validator,
     TariffLookupService tariffLookup,
-    ITermSuggester termSuggester)
+    ITermSuggester termSuggester,
+    IConfiguration config)
 {
     private readonly FactExtractionService _facts = new();
     private readonly QuestionGeneratorService _questions = new();
-    private readonly RulesEngine _rules = new();
+    private readonly RulesEngine _rules = new(ReadEssentialCharacter(config));
+
+    /// <summary>Shadow runs only: nothing is saved and <see cref="ClassificationSessionResult.Trace"/> carries the reasoning.</summary>
+    public bool DryRun { get; init; }
+
+    /// <summary>
+    /// KUM HS 3(b) settings from <c>Rules:EssentialCharacter</c> (<c>Weights:Function</c>, <c>Weights:Material</c>, …,
+    /// <c>MinMargin</c>, <c>MinFactorWins</c>); anything missing or unparseable keeps the documented default.
+    /// </summary>
+    public static EssentialCharacterOptions ReadEssentialCharacter(IConfiguration c)
+    {
+        var d = EssentialCharacterOptions.Default;
+        double Num(string key, double fallback) =>
+            double.TryParse(c[$"Rules:EssentialCharacter:{key}"], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var v) && v >= 0 ? v : fallback;
+        return new(d.Weights.ToDictionary(kv => kv.Key, kv => Num($"Weights:{kv.Key}", kv.Value)),
+            Num("MinMargin", d.MinMargin), (int)Num("MinFactorWins", d.MinFactorWins));
+    }
 
     /// <param name="existingCase">When set, new facts are merged into the stored facts of this case.</param>
     public async Task<ClassificationSessionResult> ClassifyAsync(
@@ -110,8 +129,14 @@ public class ClassificationOrchestrator(
 
         // AI fallback only when the DB search failed: no candidate, or KUM HS 1 matched nothing
         string? notice = null;
-        if (!routed && (result is null || result.ReasoningChain.Any(s => s.Rule == RulesEngine.FallbackRule)))
+        var aiConsulted = false;
+        var noMatch = result is null || result.ReasoningChain.Any(s => s.Rule == RulesEngine.FallbackRule);
+        // Candidates found only by weak searches (head noun, shorter phrase, function, material) are a guess, so the AI is
+        // consulted too. If it has nothing, the database result stays as it was.
+        var weak = !noMatch && candidates.Count > 0 && candidates.All(c => WeakSources.Contains(c.GenerationSource));
+        if (!routed && (noMatch || weak))
         {
+            aiConsulted = true;
             var ai = await TryAiSuggestionAsync(input, facts, ct);
             if (ai.Unavailable) notice = AiUnavailableNotice;
 
@@ -124,11 +149,13 @@ public class ClassificationOrchestrator(
                 if (result.Confidence == DomainConf.High && facts.GetValue(FactExtractionService.SubheadingChoice) is null)
                     result.Confidence = DomainConf.Medium;
             }
-            else
+            else if (noMatch)
             {
                 // Fallback 3c: ask the generic name once, then expert review
                 var dead = new ClassificationResult();
                 dead.ReasoningChain.AddRange(condition.Steps);
+                // What the rules did with the candidates (including notes that removed them) stays in the audit trail
+                if (result is not null) dead.ReasoningChain.AddRange(result.ReasoningChain);
                 if (ai.Step is not null) dead.ReasoningChain.Add(ai.Step);
                 dead.ReasoningChain.Add(new ReasoningStep
                 {
@@ -137,8 +164,53 @@ public class ClassificationOrchestrator(
                 });
                 var (status, message, question) = DecideNoCandidate(facts.IsKnown("generic_name"));
                 dead.Status = status;
+                // The rules already weighed the database candidates (KUM HS 1 to 6). Their best guess goes to the expert as
+                // a hint; it is never the final code because KUM HS 1 found no heading that matches the goods.
+                // KUM HS 1 clears FinalCode on a no-match fallback, so the guess is read from the KUM HS 6 step.
+                var guess = result?.ReasoningChain
+                    .LastOrDefault(s => s.Rule == "KUM_HS_6" && s.Decision == CandidateDecision.Retained && s.CandidateCode.Length == 10)?.CandidateCode;
+                var hint = guess is null ? "" : $" Saran sementara untuk ahli (belum pasti): {guess}.";
                 return await PersistAsync(dead, input, null, userId, existingCase, ct,
-                    message: notice + message, questions: question is null ? null : [question]);
+                    message: notice + message + hint, questions: question is null ? null : [question],
+                    candidateCodes: hint.Length > 0 ? candidates.Select(c => c.Code).ToList() : null);
+            }
+        }
+
+        // Second opinion: a decided result below High confidence may rest on a word that means something else in the tariff
+        // ("mentega" is cocoa butter in 1804). The AI is asked for tariff terms once; headings the database confirms join
+        // the candidates and the rules run again. The AI never sets the code, and a High result is trusted as it is.
+        if (!routed && !aiConsulted && result is { FinalCode: not null }
+            && ConfidenceCalculator.Level(Score(result, candidates).Score) != DomainConf.High)
+        {
+            var opinion = await TryAiSuggestionAsync(input, facts, ct, secondOpinion: true);
+            if (opinion.Candidates.Count > 0)
+            {
+                var known = candidates.ToDictionary(c => c.Code);
+                var added = opinion.Candidates.Where(c => !known.ContainsKey(c.Code)).ToList();
+                // Headings the database already had and the AI also named become endorsed (a tie-breaker only)
+                var endorsed = opinion.Candidates.Where(c => c.AiEndorsed && known.TryGetValue(c.Code, out var k) && !k.AiEndorsed)
+                    .Select(c => known[c.Code]).ToList();
+                foreach (var k in endorsed) k.AiEndorsed = true;
+                var step = opinion.Step!;
+                if (added.Count == 0 && endorsed.Count == 0)
+                    step.Reason += " Pos usulan AI sudah termasuk kandidat database.";
+                else
+                {
+                    var before = result.LockedHeading;
+                    candidates = candidates.Concat(added).ToList();
+                    result = _rules.ApplyKumHs(facts, candidates);
+                    // Decided on a heading the AI proposed: that is AI-derived, so it is flagged and capped like the fallback
+                    var fromAi = result.LockedHeading is not null && candidates.Any(c => c.Code == result.LockedHeading && (c.AiEndorsed || added.Contains(c)));
+                    step.Reason += result.LockedHeading == before
+                        ? " AI mengusulkan pos yang sama dengan hasil database."
+                        : $" Aturan memilih pos {result.LockedHeading} (sebelumnya {before}) setelah usulan AI ditimbang.";
+                    if (fromAi && result.LockedHeading != before)
+                    {
+                        step.Decision = CandidateDecision.Unresolved;
+                        if (result.Confidence == DomainConf.High && facts.GetValue(FactExtractionService.SubheadingChoice) is null)
+                            result.Confidence = DomainConf.Medium;
+                    }
+                }                result.ReasoningChain.Insert(0, step);
             }
         }
 
@@ -211,7 +283,8 @@ public class ClassificationOrchestrator(
             CandidateAmbiguityUnresolved: false,
             Gri4Used: chain.Any(s => s.Rule == "KUM_HS_4"),
             Gri3cUsed: chain.Any(s => s.Rule == "KUM_HS_3C"),
-            AiTermSuggestion: chain.Any(s => s.Rule == "AI_SUGGESTION")));
+            AiTermSuggestion: chain.Any(s => s.Rule == "AI_SUGGESTION"
+                || (s.Rule == "AI_SECOND_OPINION" && s.Decision == CandidateDecision.Unresolved))));
     }
 
     // ─── Parts (Section XVI Note 2b) ──────────────────────────────────────────
@@ -272,6 +345,8 @@ public class ClassificationOrchestrator(
 
     // ─── AI term fallback ─────────────────────────────────────────────────────
 
+    private static readonly HashSet<string> WeakSources = ["HEADNOUN", "PHRASE", "PARTIAL", "FUNCTION", "MATERIAL"];
+
     public const string AiSuggestionKey = "ai_suggestion";
     public const string AiUnavailableNotice = "Asisten AI sedang tidak tersedia. ";
     public const string ExpertAdvice = "Silakan konsultasikan dengan ahli kepabeanan bila ragu.";
@@ -291,7 +366,7 @@ public class ClassificationOrchestrator(
                });
 
     private async Task<(List<CandidateHeading> Candidates, ReasoningStep? Step, bool Unavailable)> TryAiSuggestionAsync(
-        Dictionary<string, string?> input, FactSet facts, CancellationToken ct)
+        Dictionary<string, string?> input, FactSet facts, CancellationToken ct, bool secondOpinion = false)
     {
         // Reuse the suggestion cached in the case so follow-up rounds don't call Groq again
         var suggestion = GroqTermSuggester.Parse(input.GetValueOrDefault(AiSuggestionKey));
@@ -311,9 +386,11 @@ public class ClassificationOrchestrator(
 
         var step = new ReasoningStep
         {
-            Rule = "AI_SUGGESTION",
+            Rule = secondOpinion ? "AI_SECOND_OPINION" : "AI_SUGGESTION",
             Decision = candidates.Count > 0 ? CandidateDecision.Retained : CandidateDecision.Unresolved,
-            Reason = $"Pencarian database tidak menemukan heading. Istilah usulan AI: {string.Join(", ", suggestion.Terms)}; " +
+            Reason = (secondOpinion ? "Kepercayaan hasil database di bawah Tinggi, jadi AI diminta istilah tarif. "
+                                    : "Pencarian database tidak menemukan heading. ") +
+                     $"Istilah usulan AI: {string.Join(", ", suggestion.Terms)}; " +
                      $"heading tervalidasi database: {(accepted.Count > 0 ? string.Join(", ", accepted) : "-")}" +
                      (rejected.Count > 0 ? $"; ditolak (tidak ada di BTKI aktif): {string.Join(", ", rejected)}" : "") +
                      ". Kode final tetap ditentukan KUM HS dari database.",
@@ -354,6 +431,36 @@ public class ClassificationOrchestrator(
             DomainConf.Medium => EntityConf.Medium,
             _                 => EntityConf.Low
         };
+
+        ClassificationSessionResult Build(long? caseId) => new()
+        {
+            CaseId           = caseId,
+            Status           = status switch
+            {
+                EntityStatus.Determined       => "DETERMINED",
+                EntityStatus.NeedExpertReview => "NEED_EXPERT_REVIEW",
+                _                             => "NEED_CLARIFICATION"
+            },
+            Message          = message,
+            FinalCode        = result.FinalCode,
+            FinalDescription = result.FinalDescription,
+            Confidence       = result.FinalCode is null ? null : result.Confidence.ToString(),
+            ReasoningSteps   = result.ReasoningChain.Count,
+            EliminatedCount  = result.EliminatedCandidates.Count,
+            Tariffs          = tariffs,
+            Questions        = questions,
+            CandidateCodes   = candidateCodes,
+            ConfidenceScore  = report?.Score,
+            ConfidenceDetail = report is null ? null : ToDto(report),
+        };
+
+        // Shadow run: answer exactly as the live path would, but write nothing and keep the reasoning for the comparison
+        if (DryRun)
+        {
+            var dry = Build(null);
+            dry.Trace = result.ReasoningChain.Select(Format).ToList();
+            return dry;
+        }
 
         var caseEntity = existing;
         if (caseEntity is null)
@@ -401,27 +508,7 @@ public class ClassificationOrchestrator(
         }
         await db.SaveChangesAsync(ct);
 
-        return new ClassificationSessionResult
-        {
-            CaseId           = caseEntity.Id,
-            Status           = status switch
-            {
-                EntityStatus.Determined       => "DETERMINED",
-                EntityStatus.NeedExpertReview => "NEED_EXPERT_REVIEW",
-                _                             => "NEED_CLARIFICATION"
-            },
-            Message          = message,
-            FinalCode        = result.FinalCode,
-            FinalDescription = result.FinalDescription,
-            Confidence       = result.FinalCode is null ? null : result.Confidence.ToString(),
-            ReasoningSteps   = result.ReasoningChain.Count,
-            EliminatedCount  = result.EliminatedCandidates.Count,
-            Tariffs          = tariffs,
-            Questions        = questions,
-            CandidateCodes   = candidateCodes,
-            ConfidenceScore  = report?.Score,
-            ConfidenceDetail = report is null ? null : ToDto(report),
-        };
+        return Build(caseEntity.Id);
     }
 
     private static string Format(ReasoningStep s) =>
@@ -457,4 +544,7 @@ public class ClassificationSessionResult
     public List<string>? CandidateCodes { get; set; }
     public int? ConfidenceScore { get; set; }
     public ConfidenceDetailDto? ConfidenceDetail { get; set; }
+    /// <summary>Reasoning lines; set only by a shadow (dry) run.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Trace { get; set; }
 }

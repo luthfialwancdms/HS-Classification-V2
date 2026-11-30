@@ -18,8 +18,26 @@
         "Kimia/Bahan kimia",
         "Minyak/Hidrokarbon",
         "Farmasi/Obat",
+        "Hewani (daging, ikan, susu, kulit)",
+        "Nabati/Tumbuhan (biji, buah, serat)",
+        "Mineral/Batuan/Semen",
         "Makanan/Pertanian",
         "Campuran/Multi-material",
+        "Lainnya"
+      ]
+    },
+    "bentuk_fisik": {
+      "label": "Wujud / Bentuk Fisik",
+      "multi": false,
+      "options": [
+        "Hidup (hewan / tanaman)",
+        "Segar / Dingin",
+        "Beku",
+        "Cair / Larutan",
+        "Gas",
+        "Serbuk / Granul / Pasta",
+        "Padat / Lembaran / Batangan",
+        "Unit / Perangkat jadi",
         "Lainnya"
       ]
     },
@@ -63,7 +81,10 @@
         "Hiburan/Audio-visual",
         "Penyimpanan/Pendinginan",
         "Konstruksi bangunan",
+        "Bahan baku industri / kimia",
         "Konsumsi langsung (makanan, minuman)",
+        "Pakan hewan / Pembibitan",
+        "Pakaian / Tekstil / Produk gaya hidup",
         "Penggunaan rumah tangga",
         "Lainnya"
       ]
@@ -154,19 +175,19 @@
     {
       "key": "nama_dagang",
       "label": "Nama Dagang / Brand / Model",
-      "placeholder": "Contoh: Agricultural Tractor WEA08, Crane Barge Majulah",
+      "placeholder": "Contoh: Asam Sulfat 98%, Ikan Tuna Beku, BYD Seal, Komatsu PC200",
       "required": true
     },
     {
       "key": "nama_generik",
       "label": "Nama Generik Barang",
-      "placeholder": "Contoh: Dumper, Floating Crane, Laptop",
+      "placeholder": "Contoh: Bahan kimia cair, Sapi hidup, Kain katun, Laptop, Excavator",
       "required": true
     },
     {
       "key": "spesifikasi",
-      "label": "Spesifikasi Teknis Utama",
-      "placeholder": "Contoh: GVW 4.5 ton, Kapasitas angkat 200 ton, RAM 16GB layar 15 inch",
+      "label": "Spesifikasi Teknis / Komposisi Utama",
+      "placeholder": "Contoh: Kemurnian 98% cair, Berat 500 kg, GVW 4.5 ton, RAM 16GB",
       "required": false
     },
     {

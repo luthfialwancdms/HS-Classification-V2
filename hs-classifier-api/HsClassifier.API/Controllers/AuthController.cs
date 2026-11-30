@@ -1,10 +1,11 @@
-﻿using HsClassifier.Application.Interfaces;
+using HsClassifier.Application.Interfaces;
 using HsClassifier.Domain.Entities;
 using HsClassifier.Domain.Enums;
 using HsClassifier.Infrastructure.Persistence;
 using HsClassifier.Infrastructure.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace HsClassifier.API.Controllers;
@@ -15,6 +16,7 @@ public class AuthController(HsClassifierDbContext db, IJwtService jwt) : Control
 {
     /// <summary>Login; returns a JWT to send as <c>Authorization: Bearer</c>.</summary>
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginRequest req)
     {
@@ -32,8 +34,8 @@ public class AuthController(HsClassifierDbContext db, IJwtService jwt) : Control
             await db.SaveChangesAsync();
         }
 
-        var token = jwt.GenerateToken(user.Id, user.Email, user.Role.ToString());
-        return Ok(new { token, role = user.Role.ToString(), userId = user.Id, email = user.Email });
+        var token = jwt.GenerateToken(user.Id, user.Email, user.Role);
+        return Ok(new { token, role = user.Role, userId = user.Id, email = user.Email });
     }
 
     /// <summary>Create a user. Admin only — self-registration would let anyone grant themselves Admin.</summary>
@@ -43,15 +45,17 @@ public class AuthController(HsClassifierDbContext db, IJwtService jwt) : Control
     {
         if (string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrWhiteSpace(req.Password) || req.Password.Length < 8)
             return BadRequest(new { message = "Email wajib diisi dan password minimal 8 karakter." });
-        if (!Enum.TryParse<UserRole>(req.Role, true, out var role))
+        var roleName = (await db.AppRoles.Where(r => r.IsActive).Select(r => r.Name).ToListAsync())
+            .FirstOrDefault(n => string.Equals(n, req.Role, StringComparison.OrdinalIgnoreCase));
+        if (roleName is null)
             return BadRequest(new { message = $"Role tidak valid: {req.Role}" });
         if (await db.AppUsers.AnyAsync(u => u.Email == req.Email))
             return Conflict(new { message = "Email already registered." });
 
-        var user = new AppUser { Email = req.Email, PasswordHash = PasswordHashing.Hash(req.Password), Role = role, IsActive = true };
+        var user = new AppUser { Email = req.Email, PasswordHash = PasswordHashing.Hash(req.Password), Role = roleName, IsActive = true };
         db.AppUsers.Add(user);
         await db.SaveChangesAsync();
-        return Ok(new { userId = user.Id, email = user.Email, role = user.Role.ToString() });
+        return Ok(new { userId = user.Id, email = user.Email, role = user.Role });
     }
 }
 

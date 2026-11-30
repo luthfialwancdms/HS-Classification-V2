@@ -1,4 +1,6 @@
-﻿using System.Text;
+using System.Security.Claims;
+using System.Text;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using HsClassifier.Infrastructure.Persistence;
@@ -51,7 +53,7 @@ builder.Services.AddSwaggerGen(c =>
 
 // Database
 builder.Services.AddDbContext<HsClassifierDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+    options.UseHsClassifierDatabase(builder.Configuration));
 
 // Infrastructure services
 builder.Services.AddInfrastructure();
@@ -83,6 +85,19 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidAudience           = builder.Configuration["Jwt:Audience"] ?? "HsClassifierClient",
             ClockSkew               = TimeSpan.Zero,
         };
+        // Re-check the user on every request: deactivated users, or users whose role changed since login, must sign in again.
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async ctx =>
+            {
+                var idText = ctx.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+                var tokenRole = ctx.Principal?.FindFirstValue(ClaimTypes.Role);
+                var db = ctx.HttpContext.RequestServices.GetRequiredService<HsClassifierDbContext>();
+                var ok = int.TryParse(idText, out var id)
+                    && await db.AppUsers.AnyAsync(u => u.Id == id && u.IsActive && u.Role == tokenRole);
+                if (!ok) ctx.Fail("User tidak aktif atau role telah berubah.");
+            },
+        };
     });
 // Secure by default: every endpoint requires a valid JWT unless marked [AllowAnonymous]
 builder.Services.AddAuthorizationBuilder()
@@ -90,6 +105,27 @@ builder.Services.AddAuthorizationBuilder()
         .RequireAuthenticatedUser().Build());
 // Health checks
 builder.Services.AddHealthChecks();
+
+// Rate limits (per minute). "classify": per signed-in user; "auth": per IP, slows password guessing.
+// Defaults in code; override with RateLimit:ClassifyPerMinute / RateLimit:LoginPerMinute.
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.OnRejected = async (ctx, ct) =>
+    {
+        ctx.HttpContext.Response.ContentType = "application/json";
+        await ctx.HttpContext.Response.WriteAsJsonAsync(
+            new { message = "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi." }, ct);
+    };
+    int Limit(string key, int fallback) => builder.Configuration.GetValue(key, fallback) is var n && n > 0 ? n : fallback;
+    string Ip(HttpContext h) => h.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    o.AddPolicy("classify", h => RateLimitPartition.GetFixedWindowLimiter(
+        h.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? Ip(h),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = Limit("RateLimit:ClassifyPerMinute", 20), Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    o.AddPolicy("auth", h => RateLimitPartition.GetFixedWindowLimiter(
+        Ip(h),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = Limit("RateLimit:LoginPerMinute", 10), Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+});
 
 var app = builder.Build();
 
@@ -102,6 +138,7 @@ if (app.Environment.IsDevelopment())
 app.UseSerilogRequestLogging();
 app.UseCors("ReactFrontend");
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
 app.MapHealthChecks("/health").AllowAnonymous();
@@ -109,8 +146,11 @@ app.MapHealthChecks("/health").AllowAnonymous();
 using (var scope = app.Services.CreateScope())
 {
     var seeder = scope.ServiceProvider.GetRequiredService<HsClassifier.Infrastructure.Seeding.BtkiCsvSeeder>();
-    // Auto-seed BTKI data in development
-    if (app.Environment.IsDevelopment())
+    // Auto-seed BTKI data in development. Never implicitly against MySQL (a shared UAT database): set Seed:AutoSeed=true to force it.
+    var autoSeed = builder.Configuration.GetValue<bool?>("Seed:AutoSeed")
+        ?? (app.Environment.IsDevelopment()
+            && !string.Equals(builder.Configuration["Database:Provider"], "MySql", StringComparison.OrdinalIgnoreCase));
+    if (autoSeed)
     {
         var csvPath = Path.Combine(Directory.GetCurrentDirectory(), "..", "..", "Hscode.csv");
         if (File.Exists(csvPath))

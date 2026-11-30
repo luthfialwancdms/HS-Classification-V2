@@ -1,7 +1,8 @@
-﻿using System.Text.RegularExpressions;
+using System.Text.RegularExpressions;
 using HsClassifier.Application.Interfaces;
 using HsClassifier.Application.Classification;
 using HsClassifier.Domain.Classification;
+using HsClassifier.Domain.Enums;
 using HsClassifier.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -71,17 +72,10 @@ public class CandidateGeneratorService(HsClassifierDbContext db, IVersionManager
                 foreach (var term in synonymTerms)
                     await SearchByText(term, version.Id, candidates, "SYNONYM", score: 0.9, ct);
 
-        // Strategy 3: function search (only if still low candidates)
-        if (candidates.Count < 3 && !string.IsNullOrWhiteSpace(function))
-            await SearchByText(function, version.Id, candidates, "FUNCTION", score: 0.6, ct);
-
-        // Strategy 4: material search — ONLY if generic_name found nothing,
-        // AND scoped to the correct finished-goods chapter (not raw material chapters)
-        if (candidates.Count == 0 && !string.IsNullOrWhiteSpace(material))
-        {
-            var chapters = GetMaterialChapters(material);
-            await SearchByMaterialInChapters(material, chapters, version.Id, candidates, ct);
-        }
+        // The goods' own name comes first. Fallbacks run only while nothing was found, and the weaker signals (the
+        // "Fungsi utama" text, the material) only after every name-based search failed: a function like "Penggunaan
+        // rumah tangga" or a material like "Baja/Besi" matches unrelated headings, and when they ran first they filled the
+        // list and hid the name-based fallbacks (soap became a vacuum cleaner, a bicycle became spoke wire).
 
         // Fallback 1: shorter contiguous phrases of each name, longest first ("alat cukur listrik" → "alat cukur").
         // A phrase hit is much stronger evidence than scattered single words.
@@ -92,11 +86,30 @@ public class CandidateGeneratorService(HsClassifierDbContext db, IVersionManager
                 if (candidates.Count > 0) break;
             }
 
-        // Fallback 2: rank headings by how many distinct name words they contain.
+        // Fallback 2: the head noun. In Indonesian it comes first ("Beras putih", "Sabun mandi", "Sepeda fixie"), and the
+        // tariff names the goods by it ("Beras.", "Sabun; ...", "Sepeda roda dua ..."). Headings only, whole word.
+        if (candidates.Count == 0)
+            foreach (var name in names)
+            {
+                await SearchByHeadNoun(name, version.Id, candidates, ct);
+                if (candidates.Count > 0) break;
+            }
+
+        // Fallback 3: rank headings by how many distinct name words they contain.
         // (Previously each word added its first 20 hits, so one common word like "data" pulled in random headings.)
         if (candidates.Count == 0 && !string.IsNullOrWhiteSpace(genericName))
             await SearchByWordOverlap(genericName, version.Id, candidates, ct);
 
+        // Last resorts, only when the name found nothing. A dropdown category label is not a description of the goods.
+        if (candidates.Count == 0 && !string.IsNullOrWhiteSpace(function) && !FunctionLabels.Contains(function))
+            await SearchByText(function, version.Id, candidates, "FUNCTION", score: 0.6, ct);
+
+        // Material search, scoped to the finished-goods chapters (not raw material chapters)
+        if (candidates.Count == 0 && !string.IsNullOrWhiteSpace(material))
+        {
+            var chapters = GetMaterialChapters(material);
+            await SearchByMaterialInChapters(material, chapters, version.Id, candidates, ct);
+        }
         // KUM HS 1 scores every candidate against its official text, so a longer list costs only queries.
         // At 10, the lexical hits of "motor listrik" (8467, 8509, 8702...) filled the list once the PDF version added
         // the missing headings, and the synonym hit 8501 (score 0.9, the right heading) was cut.
@@ -184,7 +197,7 @@ public class CandidateGeneratorService(HsClassifierDbContext db, IVersionManager
         var dict = rows.DistinctBy(r => r.Code).ToDictionary(r => r.Code, r => new CandidateHeading
         {
             Code = r.Code, Description = r.DescriptionId, ChapterCode = r.ChapterCode,
-            GenerationSource = "AI_SUGGESTION", RelevanceScore = 0.5, SourceId = r.SourceId,
+            GenerationSource = "AI_SUGGESTION", RelevanceScore = 0.5, SourceId = r.SourceId, AiEndorsed = true,
         }, StringComparer.OrdinalIgnoreCase);
         var accepted = dict.Keys.ToList();
 
@@ -239,6 +252,42 @@ public class CandidateGeneratorService(HsClassifierDbContext db, IVersionManager
                     SourceId = m.SourceId,
                 };
         }
+    }
+
+    /// <summary>
+    /// The "Fungsi utama" dropdown options of the form (hs-classifier/src/data/dropdown_master.json). They are categories,
+    /// so searching them as text finds unrelated lines ("lainnya", "rumah tangga"). Keep in step with that list.
+    /// </summary>
+    private static readonly HashSet<string> FunctionLabels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Mengangkut barang (transportasi darat)", "Mengangkut orang (transportasi darat)", "Mengangkut barang/orang (transportasi laut)",
+        "Mengangkat/Lifting (crane, hoist, forklift)", "Menggali/Earthmoving (excavator, bulldozer)", "Mengolah data / Komputasi",
+        "Komunikasi (telepon, radio, jaringan)", "Menghasilkan/Mengkonversi energi listrik", "Menggerakkan mekanik (motor, pompa, kompresor)",
+        "Pertanian (membajak, menanam, memanen)", "Manufaktur/Pengolahan industri", "Pengeboran/Pertambangan", "Mengukur/Instrumen",
+        "Kesehatan/Medis", "Hiburan/Audio-visual", "Penyimpanan/Pendinginan", "Konstruksi bangunan",
+        "Konsumsi langsung (makanan, minuman)", "Penggunaan rumah tangga", "Lainnya",
+    };
+
+    /// <summary>First word (4+ letters) of the name, as a whole word in the text of 4-digit headings. At most 10 headings.</summary>
+    private async Task SearchByHeadNoun(string name, Guid versionId,
+        Dictionary<string, CandidateHeading> dict, CancellationToken ct)
+    {
+        var word = name.Split([' ', ',', '/', '-', '(', ')'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+        if (word is null || word.Length < 4) return;
+
+        var rows = await db.BtkiTariffLines
+            .Where(t => t.VersionId == versionId && t.IsActive && t.Code.Length == 4 && t.DescriptionId.Contains(word))
+            .Select(t => new { t.Code, t.DescriptionId, t.ChapterCode, t.SourceId })
+            .OrderBy(t => t.Code).Take(200).ToListAsync(ct);
+
+        var whole = new Regex($@"\b{Regex.Escape(word)}\b", RegexOptions.IgnoreCase);
+        foreach (var r in rows.DistinctBy(r => r.Code).Where(r => whole.IsMatch(r.DescriptionId)).Take(10))
+            if (!dict.ContainsKey(r.Code))
+                dict[r.Code] = new CandidateHeading
+                {
+                    Code = r.Code, Description = r.DescriptionId, ChapterCode = r.ChapterCode,
+                    GenerationSource = "HEADNOUN", RelevanceScore = 0.6, SourceId = r.SourceId,
+                };
     }
 
     /// <summary>
@@ -322,29 +371,53 @@ public class CandidateGeneratorService(HsClassifierDbContext db, IVersionManager
 
     private async Task EnrichAsync(CandidateHeading c, Guid versionId, CancellationToken ct)
     {
-        if (c.ChapterCode is not null)
-            c.ChapterNotesText = await db.ChapterNotes
-                .Where(n => n.VersionId == versionId && n.ChapterNumber == c.ChapterCode)
-                .Select(n => "[" + n.EffectType + "] " + n.TextId)
-                .Take(5).ToListAsync(ct);
+        c.ExclusionNotes = [];
+        c.SectionCode ??= HsSections.ForChapter(c.ChapterCode);
 
-        var enRaw = await db.ExplanatoryNotes
+        if (c.ChapterCode is not null)
+        {
+            var chapterNotes = await db.ChapterNotes.AsNoTracking()
+                .Where(n => n.VersionId == versionId && n.ChapterNumber == c.ChapterCode)
+                .OrderBy(n => n.Id).Take(100).ToListAsync(ct);
+            c.ChapterNotesText = chapterNotes.Take(5).Select(n => $"[{n.EffectType}] {n.TextId}").ToList();
+            c.ExclusionNotes.AddRange(chapterNotes.Where(n => n.EffectType is EffectType.Exclusion or EffectType.Referral)
+                .Select(n => new ExclusionNote($"Catatan Bab {n.ChapterNumber} no. {n.NoteNumber}", n.TextId,
+                    n.SourceId ?? $"catatan-bab:{n.ChapterNumber}:{n.NoteNumber}")));
+        }
+
+        if (c.SectionCode is not null)
+        {
+            var sectionNotes = await db.SectionNotes.AsNoTracking()
+                .Where(n => n.VersionId == versionId && n.SectionNumber == c.SectionCode)
+                .OrderBy(n => n.Id).Take(100).ToListAsync(ct);
+            c.SectionNotesText = sectionNotes.Take(5).Select(n => $"[{n.EffectType}] {n.TextId}").ToList();
+            c.ExclusionNotes.AddRange(sectionNotes.Where(n => n.EffectType is EffectType.Exclusion or EffectType.Referral)
+                .Select(n => new ExclusionNote($"Catatan Bagian {n.SectionNumber} no. {n.NoteNumber}", n.TextId,
+                    n.SourceId ?? $"catatan-bagian:{n.SectionNumber}:{n.NoteNumber}")));
+        }
+
+        // EN: full text stays in memory for the exclusion check; only a 200-character excerpt is kept as a list.
+        var enRaw = await db.ExplanatoryNotes.AsNoTracking()
             .Where(n => n.VersionId == versionId && n.HeadingCode == c.Code)
             .OrderBy(n => n.Id)
-            .Select(n => new { n.ParagraphType, n.TextContent })
-            .Take(10).ToListAsync(ct);
+            .Select(n => new { n.ParagraphType, n.ParagraphNumber, n.TextContent, n.SourceId })
+            .Take(60).ToListAsync(ct);
 
-        c.EnParagraphs = enRaw
+        c.EnParagraphs = enRaw.Take(10)
             .Select(n => "[" + n.ParagraphType + "] " + n.TextContent.Substring(0, Math.Min(200, n.TextContent.Length)))
             .ToList();
+        c.EnInclusions = enRaw.Where(n => n.ParagraphType == ParagraphType.Inclusion).Select(n => n.TextContent).ToList();
+        c.ExclusionNotes.AddRange(enRaw.Where(n => n.ParagraphType == ParagraphType.Exclusion)
+            .Select(n => new ExclusionNote($"EN pos {c.Code}" + (n.ParagraphNumber is null ? "" : $" no. {n.ParagraphNumber}"), n.TextContent,
+                n.SourceId ?? $"en:{c.Code}")));
 
         // Whole hierarchy of the heading: 4-digit heading text, 6-digit subheadings, 8-digit lines.
-        // ponytail: capped at 150 rows per heading; raise if a heading has more nodes.
+        // Load all nodes for the heading (8703 has ~497 rows, 8704 ~255 rows; capping at 150 dropped 8703.4–8703.9).
         var nodes = await db.BtkiTariffLines
             .Where(t => t.VersionId == versionId && t.IsActive && t.HeadingCode == c.Code)
             .OrderBy(t => t.Code)
             .Select(t => new { t.Code, t.DescriptionId, t.DescriptionEn, t.SourceId })
-            .Take(150).ToListAsync(ct);
+            .ToListAsync(ct);
         // Source CSV contains duplicate rows for some codes (e.g. 8504.50.20); first one wins
         nodes = nodes.DistinctBy(n => n.Code).ToList();
         static string Text(string id, string? en) => string.IsNullOrWhiteSpace(en) ? id : $"{id} / {en}";
@@ -374,3 +447,4 @@ public class CandidateGeneratorService(HsClassifierDbContext db, IVersionManager
         c.RequiredDiscriminators = [];
     }
 }
+

@@ -1,4 +1,4 @@
-﻿using HsClassifier.Domain.Classification;
+using HsClassifier.Domain.Classification;
 
 namespace HsClassifier.Application.Classification;
 
@@ -11,33 +11,80 @@ namespace HsClassifier.Application.Classification;
 /// </summary>
 public class QuestionGeneratorService
 {
-    // Discriminators that actually matter per heading chapter
+    // Discriminators that actually matter per heading chapter (covering live/animal, food, chemical, textile, metal, machinery)
     // Key = first 2 digits of heading (chapter), Value = relevant fact types
     private static readonly Dictionary<string, string[]> _chapterDiscriminators = new()
     {
+        // 01-05: Live animals, meat, fish, dairy
+        ["01"] = ["form", "primary_use", "weight"],
+        ["02"] = ["form", "bulk_presentation"],
+        ["03"] = ["form", "bulk_presentation"],
+        ["04"] = ["form", "composition", "bulk_presentation"],
+        ["05"] = ["form", "primary_use"],
+        // 06-24: Plants, vegetables, fruits, food, beverages
+        ["07"] = ["form", "bulk_presentation"],
+        ["08"] = ["form", "bulk_presentation"],
+        ["09"] = ["form", "bulk_presentation"],
+        ["10"] = ["form", "primary_use"],
+        ["15"] = ["form", "composition", "bulk_presentation"],
+        ["16"] = ["form", "composition", "bulk_presentation"],
+        ["17"] = ["form", "composition", "concentration"],
+        ["19"] = ["form", "composition", "bulk_presentation"],
+        ["20"] = ["form", "composition", "bulk_presentation"],
+        ["21"] = ["form", "composition", "bulk_presentation"],
+        ["22"] = ["form", "concentration", "bulk_presentation"],
+        // 25-27: Minerals, fuels
+        ["25"] = ["form", "composition"],
+        ["27"] = ["form", "composition"],
+        // 28-38: Chemicals, pharmaceuticals, fertilizers, cosmetics
+        ["28"] = ["form", "composition", "concentration"],
+        ["29"] = ["form", "composition", "concentration"],
+        ["30"] = ["form", "concentration", "bulk_presentation"],
+        ["31"] = ["form", "composition", "bulk_presentation"],
+        ["32"] = ["form", "composition", "bulk_presentation"],
+        ["33"] = ["form", "bulk_presentation"],
+        ["34"] = ["form", "bulk_presentation"],
+        ["38"] = ["form", "composition", "primary_use"],
+        // 39-49: Plastics, rubber, leather, wood, paper
+        ["39"] = ["composition", "form", "dimensions"],
+        ["40"] = ["form", "composition", "primary_use"],
+        ["44"] = ["form", "dimensions"],
+        ["48"] = ["form", "dimensions", "weight"],
+        // 50-63: Textiles & apparel
+        ["52"] = ["composition", "form"],
+        ["54"] = ["composition", "form"],
+        ["55"] = ["composition", "form"],
+        ["61"] = ["composition", "primary_use"],
+        ["62"] = ["composition", "primary_use"],
+        ["64"] = ["material", "primary_use"],
+        // 72-83: Metals
+        ["72"] = ["composition", "weight", "form"],
+        ["73"] = ["weight", "composition", "form"],
+        ["74"] = ["composition", "form"],
+        ["76"] = ["composition", "form"],
+        // 84-90: Machinery, electrical, vehicles, vessels, instruments
         ["84"] = ["weight", "power_rating", "ckd_skd_status", "capacity"],
         ["85"] = ["voltage", "power_rating", "ckd_skd_status"],
-        ["87"] = ["weight", "power_rating", "ckd_skd_status"],        // vehicles: GVW
-        ["89"] = ["weight", "capacity"],                               // vessels
+        ["87"] = ["weight", "power_rating", "ckd_skd_status"],
+        ["89"] = ["weight", "capacity"],
         ["90"] = ["primary_use"],
-        ["72"] = ["composition", "weight"],                            // steel
-        ["73"] = ["weight", "composition"],
-        ["74"] = ["composition"],
-        ["76"] = ["composition"],
-        ["39"] = ["composition", "form"],
     };
 
-    // Human-friendly questions scoped per fact + context
+    // Human-friendly questions scoped per fact + context (neutral wording across all goods)
     private static readonly Dictionary<string, string> _questionTemplates = new()
     {
-        ["weight"]         = "Berapa berat unit ini? (contoh: 1.4 kg, 500 kg, 21 ton)",
-        ["power_rating"]   = "Berapa daya output unit ini? (contoh: 100 kW, 375 kVA, 18 HP)",
-        ["voltage"]        = "Berapa tegangan kerja unit ini? (contoh: 220V, 380V, 24V DC)",
-        ["capacity"]       = "Berapa kapasitas angkut/bucket? (contoh: 5 ton GVW, 1.2 m³ bucket)",
-        ["ckd_skd_status"] = "Apakah unit dikirim CKD (terurai penuh) atau non-CKD (utuh)?",
-        ["composition"]    = "Berapa kadar/komposisi material utamanya? (contoh: 80% tembaga, 99.9% aluminium)",
-        ["primary_use"]    = "Untuk kegunaan apa barang ini? (industri, medis, rumah tangga, dll)",
-        ["form"]           = "Dalam bentuk apa barang ini? (lembaran, batang, serbuk, cair, dll)",
+        ["weight"]            = "Berapa berat barang ini? (contoh: 500 gram, 25 kg, 21 ton)",
+        ["power_rating"]      = "Berapa daya output mesin/alat ini? (contoh: 100 kW, 375 kVA, 18 HP)",
+        ["voltage"]           = "Berapa tegangan kerja perangkat ini? (contoh: 220V, 380V, 24V DC)",
+        ["capacity"]          = "Berapa kapasitas angkut/tampung barang ini? (contoh: 5 ton GVW, 1.2 m³)",
+        ["ckd_skd_status"]    = "Apakah barang dikirim CKD (terurai penuh) atau non-CKD (utuh)?",
+        ["composition"]       = "Apa komposisi atau kandungan utama barang ini? (contoh: senyawa murni 98%, campuran, katun 100%, paduan aluminium)",
+        ["concentration"]     = "Berapa kadar/konsentrasi bahan aktifnya? (contoh: 98%, alkohol 40%, dosis eceran)",
+        ["bulk_presentation"] = "Bagaimana penyajian/kemasannya? (curah/drum, kemasan eceran, tablet, kaleng)",
+        ["primary_use"]       = "Untuk kegunaan apa barang ini? (industri, konsumsi, bibit, medis, rumah tangga, dll.)",
+        ["form"]              = "Dalam wujud/bentuk apa barang ini? (hidup, segar/dingin, beku, cair, gas, serbuk, lembaran, dll.)",
+        ["dimensions"]        = "Berapa ukuran/ketebalan utama barang ini?",
+        ["material"]          = "Apa bahan penyusun utama barang ini?",
     };
 
     /// <summary>
@@ -95,14 +142,16 @@ public class QuestionGeneratorService
         // Higher gain = ask first
         var baseGain = factType switch
         {
-            "ckd_skd_status" => 0.8,   // CKD vs non-CKD is major split in many headings
-            "weight"         => 0.7,   // GVW splits vehicles, weight splits machinery
-            "power_rating"   => 0.6,
-            "voltage"        => 0.6,
-            "capacity"       => 0.55,
-            "composition"    => 0.5,
-            "primary_use"    => 0.45,
-            "form"           => 0.4,
+            "ckd_skd_status"    => 0.8,   // CKD vs non-CKD is major split in machinery/vehicles
+            "form"              => 0.75,  // live/fresh/frozen/liquid/gas/powder splits chapters 01-38
+            "weight"            => 0.7,   // GVW splits vehicles, weight splits machinery/metals
+            "composition"       => 0.65,  // pure vs mixture, fiber/alloy content
+            "concentration"     => 0.6,
+            "power_rating"      => 0.6,
+            "voltage"           => 0.6,
+            "capacity"          => 0.55,
+            "bulk_presentation" => 0.5,
+            "primary_use"       => 0.45,
             _ => 0.2
         };
 

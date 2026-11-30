@@ -1,4 +1,4 @@
-﻿using HsClassifier.Domain.Enums;
+using HsClassifier.Domain.Enums;
 namespace HsClassifier.Domain.Entities;
 
 public class ClassificationCase
@@ -45,7 +45,8 @@ public class AppUser
     public int Id { get; set; }
     public string Email { get; set; } = string.Empty;
     public string PasswordHash { get; set; } = string.Empty;
-    public UserRole Role { get; set; } = UserRole.Classifier;
+    /// <summary>Name of an <see cref="AppRole"/>; built-in names are in <see cref="UserRole"/>.</summary>
+    public string Role { get; set; } = nameof(UserRole.Classifier);
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public bool IsActive { get; set; } = true;
 }
@@ -78,6 +79,8 @@ public class ImportBatch
     public int WarningCount { get; set; }
     public string CreatedBy { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    /// <summary>Btki (default) for tariff uploads; En / Notes for Explanatory Notes and legal notes. Gates look at Btki only.</summary>
+    public ImportKind Kind { get; set; } = ImportKind.Btki;
 
     public ICollection<AmbiguityItem> Items { get; set; } = new List<AmbiguityItem>();
 }

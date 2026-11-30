@@ -1,4 +1,5 @@
-﻿using HsClassifier.Domain.Entities;
+using HsClassifier.Domain.Entities;
+using HsClassifier.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 
 namespace HsClassifier.Infrastructure.Persistence;
@@ -19,9 +20,14 @@ public class HsClassifierDbContext : DbContext
     public DbSet<ClassificationCase> ClassificationCases => Set<ClassificationCase>();
     public DbSet<ReasoningEvent> ReasoningEvents => Set<ReasoningEvent>();
     public DbSet<AppUser> AppUsers => Set<AppUser>();
+    public DbSet<AppRole> AppRoles => Set<AppRole>();
     public DbSet<ExpertCorrection> ExpertCorrections => Set<ExpertCorrection>();
     public DbSet<ImportBatch> ImportBatches => Set<ImportBatch>();
     public DbSet<AmbiguityItem> AmbiguityItems => Set<AmbiguityItem>();
+    public DbSet<AiUsageLog> AiUsageLogs => Set<AiUsageLog>();
+    public DbSet<DailyUsage> DailyUsages => Set<DailyUsage>();
+    public DbSet<AppSetting> AppSettings => Set<AppSetting>();
+    public DbSet<AiTariffEstimate> AiTariffEstimates => Set<AiTariffEstimate>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -158,9 +164,9 @@ public class HsClassifierDbContext : DbContext
         modelBuilder.Entity<ClassificationCase>(e =>
         {
             e.HasKey(x => x.Id);
-            e.Property(x => x.FactsJson).HasColumnType("nvarchar(max)");
-            e.Property(x => x.CandidateCodesJson).HasColumnType("nvarchar(max)");
-            e.Property(x => x.ConfidenceJson).HasColumnType("nvarchar(max)");
+            e.Property(x => x.FactsJson);
+            e.Property(x => x.CandidateCodesJson);
+            e.Property(x => x.ConfidenceJson);
             e.Property(x => x.FinalCode).HasMaxLength(15);
             e.Property(x => x.Confidence).HasConversion<string>();
             e.Property(x => x.Status).HasConversion<string>();
@@ -174,16 +180,25 @@ public class HsClassifierDbContext : DbContext
             e.HasKey(x => x.Id);
             e.Property(x => x.RuleApplied).HasMaxLength(50);
             e.Property(x => x.Decision).HasMaxLength(50);
-            e.Property(x => x.FactsUsedJson).HasColumnType("nvarchar(max)");
-            e.Property(x => x.CandidatesBeforeJson).HasColumnType("nvarchar(max)");
-            e.Property(x => x.CandidatesAfterJson).HasColumnType("nvarchar(max)");
-            e.Property(x => x.Reasoning).HasColumnType("nvarchar(max)");
-            e.Property(x => x.SourceIdsJson).HasColumnType("nvarchar(max)");
+            e.Property(x => x.FactsUsedJson);
+            e.Property(x => x.CandidatesBeforeJson);
+            e.Property(x => x.CandidatesAfterJson);
+            e.Property(x => x.Reasoning);
+            e.Property(x => x.SourceIdsJson);
             e.HasIndex(x => new { x.CaseId, x.EventOrder });
             e.HasOne(x => x.Case)
              .WithMany(c => c.ReasoningEvents)
              .HasForeignKey(x => x.CaseId)
              .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // AppRole
+        modelBuilder.Entity<AppRole>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(50).IsRequired();
+            e.Property(x => x.Description).HasMaxLength(200);
+            e.HasIndex(x => x.Name).IsUnique();
         });
 
         // AppUser
@@ -192,7 +207,7 @@ public class HsClassifierDbContext : DbContext
             e.HasKey(x => x.Id);
             e.Property(x => x.Email).HasMaxLength(200).IsRequired();
             e.Property(x => x.PasswordHash).HasMaxLength(500).IsRequired();
-            e.Property(x => x.Role).HasConversion<string>();
+            e.Property(x => x.Role).HasMaxLength(50).IsRequired();
             e.HasIndex(x => x.Email).IsUnique();
         });
 
@@ -215,8 +230,9 @@ public class HsClassifierDbContext : DbContext
             e.HasKey(x => x.Id);
             e.Property(x => x.FileName).HasMaxLength(300);
             e.Property(x => x.Checksum).HasMaxLength(100);
-            e.Property(x => x.ReportJson).HasColumnType("nvarchar(max)");
+            e.Property(x => x.ReportJson);
             e.Property(x => x.CreatedBy).HasMaxLength(200);
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(10).HasDefaultValue(ImportKind.Btki);
             e.HasIndex(x => x.VersionId);
         });
 
@@ -234,6 +250,52 @@ public class HsClassifierDbContext : DbContext
             e.HasIndex(x => new { x.BatchId, x.Decision });
             e.HasOne(x => x.Batch).WithMany(b => b.Items)
              .HasForeignKey(x => x.BatchId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // AiUsageLog — one row per AI request (metadata only; see entity remarks)
+        modelBuilder.Entity<AiUsageLog>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.CreatedAt).HasPrecision(3);
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(20).IsRequired();
+            e.Property(x => x.Provider).HasMaxLength(30).IsRequired();
+            e.Property(x => x.Host).HasMaxLength(100);
+            e.Property(x => x.Model).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(10).IsRequired();
+            e.Property(x => x.ErrorCode).HasMaxLength(30);
+            e.HasIndex(x => x.CreatedAt);
+            e.HasIndex(x => new { x.Status, x.CreatedAt });
+        });
+
+        // DailyUsage — per-user daily classification counter (quota)
+        modelBuilder.Entity<DailyUsage>(e =>
+        {
+            e.HasKey(x => new { x.UserId, x.Day });
+            e.Property(x => x.Count).IsConcurrencyToken();
+        });
+
+        // AppSetting — runtime switches an Admin can change
+        modelBuilder.Entity<AppSetting>(e =>
+        {
+            e.HasKey(x => x.Key);
+            e.Property(x => x.Key).HasMaxLength(100);
+            e.Property(x => x.Value).HasMaxLength(200).IsRequired();
+            e.Property(x => x.UpdatedAt).HasPrecision(3);
+            e.Property(x => x.UpdatedBy).HasMaxLength(200);
+        });
+
+        // AiTariffEstimate — AI answer per HS code, kept until an Admin clears it
+        modelBuilder.Entity<AiTariffEstimate>(e =>
+        {
+            e.HasKey(x => x.Code);
+            e.Property(x => x.Code).HasMaxLength(20);
+            e.Property(x => x.PpnPercent).HasPrecision(7, 4);
+            e.Property(x => x.PpnBasis).HasMaxLength(300);
+            e.Property(x => x.Pph22Percent).HasPrecision(7, 4);
+            e.Property(x => x.Pph22Basis).HasMaxLength(300);
+            e.Property(x => x.FtaSchemes).HasMaxLength(1000).IsRequired();
+            e.Property(x => x.Model).HasMaxLength(100).IsRequired();
+            e.Property(x => x.CreatedAt).HasPrecision(3);
         });
     }
 }
