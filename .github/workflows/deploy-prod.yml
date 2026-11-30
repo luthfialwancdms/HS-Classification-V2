@@ -170,7 +170,18 @@ jobs:
           Write-Host "Starting IIS AppPool '$appPool' and Website '$siteName'..."
           Start-WebAppPool -Name $appPool
           Start-Website -Name $siteName
-          Write-Host "Backend API berhasil di-deploy ke $targetDir!"
+
+          Write-Host "Warming up API & running automatic SQL Server DB migrations via /health..."
+          try {
+            $resp = Invoke-WebRequest -Uri "http://localhost:5200/health" -UseBasicParsing -TimeoutSec 90
+            Write-Host "Health check & DB update sukses! Status: $($resp.StatusCode) - $($resp.Content)"
+          } catch {
+            Write-Host "=== ERROR SAAT STARTUP / DB MIGRATION (Log Terakhir) ==="
+            $latestLog = Get-ChildItem "$targetDir\logs\*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if ($latestLog) { Get-Content $latestLog.FullName -Tail 40 }
+            throw "API gagal lolos health check setelah deploy: $_"
+          }
+          Write-Host "Backend API & Database berhasil di-update ke $targetDir!"
 
       # ─── 5. DEPLOY FRONTEND KE C:\Production\HS-CODE-V2\UI ──────────────────
       - name: Deploy Frontend UI to IIS (HS-CODE-V2)

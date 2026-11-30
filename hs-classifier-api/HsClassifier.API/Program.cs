@@ -145,6 +145,13 @@ app.MapHealthChecks("/health").AllowAnonymous();
 
 using (var scope = app.Services.CreateScope())
 {
+    var db = scope.ServiceProvider.GetRequiredService<HsClassifierDbContext>();
+    if (db.Database.IsSqlServer())
+    {
+        Log.Information("Checking and applying pending SQL Server EF Core migrations...");
+        await db.Database.MigrateAsync();
+    }
+
     var seeder = scope.ServiceProvider.GetRequiredService<HsClassifier.Infrastructure.Seeding.BtkiCsvSeeder>();
     // Auto-seed BTKI data in development. Never implicitly against MySQL (a shared UAT database): set Seed:AutoSeed=true to force it.
     var autoSeed = builder.Configuration.GetValue<bool?>("Seed:AutoSeed")
